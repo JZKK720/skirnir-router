@@ -260,8 +260,9 @@ tunnel:
 Der Agent meldet die Modelle von Ollama (OLLAMA `serving: "ollama"`) zusammen mit denen des angehaltenen Servers, und der
 Router behandelt den Knoten so lange als Ollama-Knoten: `busy_ok`-Modelle laufen während des Spiels, alles andere wird wie
 üblich entladen. Eine Anfrage für das Modell des Servers oder das Vorladen, sobald der Knoten frei ist, gibt den Server
-wieder frei; der Agent lässt laufende Antworten auf dem Ersatz fertig laufen (höchstens zwei Minuten), stoppt ihn und
-startet erst dann den Server, sodass sich beide nie die Karte teilen. Seit Agent 0.38.0 ist der Ersatz das vom Agenten
+wieder frei; der Agent lässt jede laufende Antwort auf dem Ersatz fertig laufen (ohne feste Zeitgrenze), stoppt ihn und
+startet erst dann den Server, sodass sich beide nie die Karte teilen. Auf einem Knoten ohne GPU (`gpu_present: false`) ist
+das Wechselbudget der gemeldete Hauptspeicher minus der größeren Reserve, wie beim Kaltladen, nicht das Kartenbudget. Seit Agent 0.38.0 ist der Ersatz das vom Agenten
 verwaltete Ollama und bekommt die Ollama-Updates des Routers; der Tausch wartet auf einen laufenden Wechsel und geschieht,
 solange der Ersatz angehalten ist, in dieser Lücke, ohne ihn zu starten (ADR-0158,
 [operations.de.md](operations.de.md#ollama-updates)). Vorher blieb der Ersatz aussen vor, und der Knoten meldete

@@ -258,8 +258,10 @@ tunnel:
 
 The agent reports Ollama's models (OLLAMA `serving: "ollama"`) together with the held server's, and the router treats the
 node as an Ollama node meanwhile: `busy_ok` models run during the game, anything else is unloaded as usual. A request for
-the server's model, or prewarm once the node is free, releases the server; the agent lets running answers on the standby
-finish (at most two minutes), stops it, and only then starts the server, so the two never share the card. Since agent
+the server's model, or prewarm once the node is free, releases the server; the agent lets every running answer on the
+standby finish, without a fixed deadline, stops it, and only then starts the server, so the two never share the card. On a
+node without a GPU (`gpu_present: false`), the switch budget is the reported main memory minus the larger reserve, like a
+cold load, not the card budget. Since agent
 0.38.0 the standby is the agent's managed Ollama and gets the router's Ollama updates; the swap waits for a running switch
 and, while the standby is stopped, happens in that gap without starting it (ADR-0158,
 [operations.md](operations.md#ollama-updates)). Before, the standby was left out and the node reported `ollama_managed: false`.

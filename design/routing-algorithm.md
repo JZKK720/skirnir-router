@@ -223,7 +223,7 @@ assess(node, tier, ctx, now):
         else                                  -> ok, no budget (the server sizes itself to the card)
     switch to the standby (server answers, the standby's store has the model):
         memory pressure                       -> memory_pressure
-        else fit against card_budget_gib(node.state)
+        else fit against standby_budget_gib(node.state) (card on a GPU node, main memory without one)
     loaded with enough context                -> ok, no budget
     memory pressure                           -> memory_pressure
     fit against budget_gib (free VRAM + Ollama's own - reserve; without a GPU, ADR-0102: available RAM + Ollama's
@@ -274,9 +274,10 @@ judged before the model's, so an open node breaker still reads `node_failing`. J
 
 Budgets share helpers: `nodes.empty_room_gib(node, state)` is the empty node minus that state's reserve, the card or,
 on a node without a GPU, its main memory (`budget_gib` without a fresh report, the residency room, the too-large test);
-`Node.card_budget_gib(state)` is the card minus reserve, desktop baseline and foreign VRAM (standby switch with the
-node's own reserve); `Node.prewarm_budget_gib(now)` is that with the free reserve on a GPU node, and the request budget
-from available RAM on a node without one. `role_possible_when_free` uses only the too-large test, since it asks past busy, draining and the breaker.
+`Node.card_budget_gib(state)` is the card minus reserve, desktop baseline and foreign VRAM; `Node.standby_budget_gib()`
+is that with the node's own reserve on a GPU node, and `empty_room_gib(self, state)` (main memory minus the larger
+reserve) on a node without one; `Node.prewarm_budget_gib(now)` is that with the free reserve on a GPU node, and the
+request budget from available RAM on a node without one. `role_possible_when_free` uses only the too-large test, since it asks past busy, draining and the breaker.
 `test/selftest_node_assessment.py` asserts over a matrix of node states that selection, explanation, blockers and probe
 agree.
 
