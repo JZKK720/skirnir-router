@@ -809,8 +809,11 @@ class Node(Breaker):
         return self.card_budget_gib("free") if self.gpu_present else self.budget_gib(now, None)
 
     def standby_budget_gib(self):
-        """VRAM one side gets once the other has stopped (standby after a hold, server after a release): the card minus
-        reserve, desktop baseline and foreign memory."""
+        """Memory one side gets once the other has stopped (standby after a hold, server after a release): on a GPU node
+        the card minus reserve, desktop baseline and foreign memory; without a GPU (ADR-0102) the main memory the agent
+        reports minus the larger reserve, as empty_room_gib (ADR-0222)."""
+        if not self.gpu_present:
+            return max(0.0, empty_room_gib(self, self.state))
         return self.card_budget_gib(self.state)
 
     def quiet(self, now):

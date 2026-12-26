@@ -267,6 +267,11 @@ n.inflight_models["mid:27b"] = 1
 c = node("cold_fit", "free", "", False, ("closed", 0), False, now, gpu=False)
 check("empty_room_gib without a GPU: main memory minus the larger reserve", nodes.empty_room_gib(c, "free") == RAM_TOTAL - CPU_RESERVE,
       str(nodes.empty_room_gib(c, "free")))
+cstandby = node("standby_fit", "free", "", False, ("closed", 0), False, now, gpu=False)
+check("standby_budget_gib without a GPU: main memory minus the larger reserve",
+      abs(cstandby.standby_budget_gib() - (RAM_TOTAL - CPU_RESERVE)) < 1e-9, str(cstandby.standby_budget_gib()))
+code, _ = scheduler.assess(cstandby, {"model": "mid:27b", "num_ctx": CTX, "busy_ok": False}, CTX, now)
+check("no GPU standby switch fits within main memory", code is None, str(code))
 check("prewarm_budget_gib without a GPU: the request budget from available RAM", c.prewarm_budget_gib(now) == c.budget_gib(now, None)
       == c.memory["ram_available_gib"] - CPU_RESERVE, str(c.prewarm_budget_gib(now)))
 c.hb_ts = 0.0

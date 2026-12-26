@@ -76,6 +76,19 @@ want = MEM["ram_available_gib"] + 8.0 - CPU_RESERVE
 check("budget = available RAM + what Ollama holds - max(reserve, memory-pressure limit)", abs(n.budget_gib(now, "mid:14b") - want) < 1e-6,
       f"{n.budget_gib(now, 'mid:14b'):.2f} vs {want:.2f}")
 check("capacity = reported total RAM", n.capacity_gib() == 32.0)
+# A no-GPU node reaching a standby model gets the empty main memory room, not a zero-card budget.
+standby = nodes.Node("cpu-openai", {"vram_total_gib": 0, "upstream_api": "openai", "upstream_releasable": True,
+                                    "upstream_fallback": True})
+standby.gpu_present, standby.hb_ts, standby.state = False, now, "free"
+standby.memory = {"ram_available_gib": 2.0, "commit_free_gib": 3.0, "ram_total_gib": 32.0}
+want_standby = 32.0 - max(state.CFG.reserve.get("free", 1.0), MIN_FREE)
+check("standby budget without a GPU: empty main memory room, not the card",
+      abs(standby.standby_budget_gib() - want_standby) < 1e-6, f"{standby.standby_budget_gib():.2f} vs {want_standby:.2f}")
+standby.state = "busy"
+want_busy = 32.0 - max(state.CFG.reserve.get("busy", 1.0), MIN_FREE)
+check("standby budget without a GPU uses the state reserve", abs(standby.standby_budget_gib() - want_busy) < 1e-6,
+      f"{standby.standby_budget_gib():.2f} vs {want_busy:.2f}")
+standby.state = "free"
 tier = lambda m: {"model": m, "num_ctx": 8192, "busy_ok": False}   # noqa: E731
 NEED.update({"small:8b": 8.5, "mid:14b": 12.0, "huge:70b": 45.0})
 code, _ = scheduler._node_block(n, tier("mid:14b"), 8192, now)
