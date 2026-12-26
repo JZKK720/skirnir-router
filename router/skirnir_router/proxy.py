@@ -110,7 +110,7 @@ async def _route_inner(request, path, body, shape, err):
                     return _retry_done(req, role, answer_check.NO_TIER, first.response)
                 return err(503, f"no node available for model '{name}': {why['detail']}", why)
         req.failed_scope = None
-        result = await dispatch(request, path, body, role, tier, ctx, node, tier_idx, shape, req)
+        result = await dispatch(request, path, body, role, tier, ctx, node, tier_idx, shape, req, deadline=acquire.deadline_at)
         if isinstance(result, Problem):   # managed turn could not be fitted to this tier
             return err(result.status, result.message)
         if isinstance(result, answer_check.Retry):   # the answer failed its request: a later tier tries once (ADR-0169)
@@ -481,15 +481,16 @@ class _Acquire:
 
 # --- Execute a tier ---------------------------------------------------------------------------------------------
 
-async def dispatch(request, path, body, role, tier, ctx, node, tier_idx, shape=None, req=None):
-    """Execute a tier on a node or cloud provider. None = error before the first byte -> next candidate."""
+async def dispatch(request, path, body, role, tier, ctx, node, tier_idx, shape=None, req=None, deadline=None):
+    """Execute a tier on a node or cloud provider. None = error before the first byte -> next candidate. `deadline` is
+    the request's admission deadline (ADR-0223): a release or standby wait uses it instead of the fixed start wait."""
     turn = request.get(managed.KEY)
     if turn is not None:
         targeted = await turn.target(body, tier, ctx)
         if failed(targeted):
             return targeted
         ctx = body["options"]["num_ctx"]
-    relay = _Relay(request, path, body, role, tier, ctx, node, tier_idx, shape, req or request_mod.Routing.fresh())
+    relay = _Relay(request, path, body, role, tier, ctx, node, tier_idx, shape, req or request_mod.Routing.fresh(), deadline)
     return await relay.run()
 
 
@@ -570,11 +571,12 @@ class _Relay:
 
     check_answer = False   # ADR-0169: off unless __init__ finds the role asks for it (also for relays built without it)
 
-    def __init__(self, request, path, body, role, tier, ctx, node, tier_idx, shape, req):
+    def __init__(self, request, path, body, role, tier, ctx, node, tier_idx, shape, req, deadline=None):
         self.request, self.path, self.role, self.tier, self.node = request, path, role, tier, node
         # ADR-0120: every request has a shape; the native format is one too, so the relay never asks `shape is None`
         self.tier_idx, self.shape, self.req = tier_idx, shape if shape is not None else OllamaShape(), req
         self.model, self.exposed = tier["model"], role["exposed"]
+        self.deadline = deadline    # ADR-0223: admission deadline for release/standby waits on this request
         self.out, self.ctx = _backend_body(body, role, tier, ctx, node)
         if req.session:
             self.ctx = ctx
@@ -620,7 +622,7 @@ class _Relay:
             if self.node.standby_switch(self.model):
                 # 0.15.0: only the node's standby Ollama has this model - hold the OpenAI-compatible server and wait until
                 # the standby serves; then this is an ordinary Ollama request (Ollama loads the model as usual)
-                if not await openai_node.ensure_standby(self.node, self.model):
+                if not await openai_node.ensure_standby(self.node, self.model, deadline=self.deadline):
                     log.info("%s: standby Ollama for %s not serving -> next candidate", self.node.name, self.model)
                     return None
             if self.node.serves_openai(self.model):   # model of an OpenAI-compatible server (openai_node.py)
@@ -1029,7 +1031,7 @@ class _Relay:
         if self.path not in openai_node.PATHS:
             log.info("%s: %s not served by an OpenAI-compatible node -> next candidate", self.node.name, self.path)
             return None
-        if not self.warm and not await openai_node.ensure_loaded(self.node, self.model):
+        if not self.warm and not await openai_node.ensure_loaded(self.node, self.model, deadline=self.deadline):
             # server stopped for the GPU and could not be started (or not in time): not a fault of the node's server
             log.info("%s: %s not loaded -> next candidate", self.node.name, self.model)
             return None

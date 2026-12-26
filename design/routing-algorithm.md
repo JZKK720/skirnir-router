@@ -532,6 +532,11 @@ things: answers running on the server, which the hold would break off (ADR-0036)
 and whose models the agent has not listed yet (ADR-0174). A start after a release keeps the models listed and is not
 waited for. Why: [ADR-0174](../docs/adr/0174-no-hold-while-the-openai-compatible-server-is-starting.md).
 
+`_route_inner` passes the request's admission deadline (`_Acquire.deadline_at`) to `proxy.dispatch` and the relay hands
+it to `openai_node.ensure_loaded` and `ensure_standby` (ADR-0223): a release that waits for a long accepted standby
+answer is waited for within the request's own budget, not the fixed 180 s default. Without a deadline the default stays.
+Why: [ADR-0223](../docs/adr/0223-a-request-waits-for-a-standby-release-within-its-admission-deadline.md).
+
 ```
 openai_node.hold_waits_for(node):
     upstream_state starting and no model with digest openai:<id> listed (models_unknown) -> starting
@@ -587,9 +592,10 @@ prewarm(node, reason):              loads_single_models and outside the upstream
                                         announce_load, load_and_wait(wake=False), finish_load, journal prewarm (api)
                                     else as before (release a held server, or the standby Ollama's plan)
 
-openai_node.ensure_loaded(node, m): is_loaded -> True
-                                    loads_single_models -> load_and_wait(node, m, 180 s)
-                                    else as before (release order, wait)
+openai_node.ensure_loaded(node, m, timeout, deadline=None): is_loaded -> True
+                                    loads_single_models -> load_and_wait(node, m, deadline - now or 180 s)
+                                    else as before (release order, wait until deadline or now + timeout)
+                                    (the request path passes its admission deadline as `deadline`, ADR-0223)
 
 llama_server.load_and_wait(node, m, timeout, wake):
     a load of m under way (LOADING) -> wait for it

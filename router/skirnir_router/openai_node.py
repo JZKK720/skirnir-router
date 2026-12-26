@@ -107,18 +107,22 @@ def holdable(node):
     return [m for m in node.loaded if not any(node.same_blob(m, ok) for ok in state.CFG.busy_ok_models)]
 
 
-async def ensure_loaded(node, model, timeout_s=START_WAIT_S):
+async def ensure_loaded(node, model, timeout_s=START_WAIT_S, deadline=None):
     """A request needs the model of a held or starting server: release it if needed and wait until the agent reports the
     model loaded - the way Ollama loads a model on the first request. False = not loaded in time (next candidate).
     Router 0.66.0 (ADR-0187): a server that loads single models (llama-server in router mode) answers and lists the model
-    unloaded; it gets /models/load instead of a release, which would do nothing for a server that runs."""
+    unloaded; it gets /models/load instead of a release, which would do nothing for a server that runs. `deadline` (epoch
+    seconds) overrides `timeout_s`; request paths pass the admission deadline so a long standby release is waited for
+    within the request's own wait budget (ADR-0223)."""
     if node.is_loaded(model):
         return True
+    if deadline is None:
+        deadline = time.time() + timeout_s
     if node.loads_single_models:
-        return await llama_server.load_and_wait(node, model, timeout_s)
+        return await llama_server.load_and_wait(node, model, max(0.0, deadline - time.time()))
     if node.upstream_state != STARTING and not await order(node, "release", "request"):
         return False   # cannot be started by the router: nothing to wait for
-    deadline = time.time() + timeout_s
+    started = time.time()
     while time.time() < deadline:
         if node.is_loaded(model):
             return True
@@ -128,7 +132,7 @@ async def ensure_loaded(node, model, timeout_s=START_WAIT_S):
             log.info("node %s: agent keeps %s held (%s)", node.name, model, node.upstream_blocked.get("reason"))
             return False
         await asyncio.sleep(1)
-    log.warning("node %s: %s not loaded %d s after release", node.name, model, timeout_s)
+    log.warning("node %s: %s not loaded %d s after release", node.name, model, round(time.time() - started))
     return False
 
 
@@ -144,28 +148,31 @@ async def wait_until_holdable(node, deadline):
     return True
 
 
-async def ensure_standby(node, model, timeout_s=START_WAIT_S):
+async def ensure_standby(node, model, timeout_s=START_WAIT_S, deadline=None):
     """A request needs a model only the node's standby Ollama has (router 0.15.0, node.standby_switch): hold the server
     and wait until the agent reports the standby serving with the model listed. The way back is the existing one: a
     request for the server's model, or prewarm once the node is idle or free again, releases the server. False = not
-    serving in time or the hold could not be sent (next candidate)."""
+    serving in time or the hold could not be sent (next candidate). `deadline` (epoch seconds) overrides `timeout_s` for
+    both waits; request paths pass the admission deadline (ADR-0223)."""
     # 0.16.4: the hold stops the server at once; a request that started on it after the proxy found the gap would be
     # broken off. 0.59.0 (ADR-0174): nor while the server is starting - held before its first answer, its models stay
     # unknown to the agent and no request could release it again.
-    if not await wait_until_holdable(node, time.time() + timeout_s):
+    if deadline is None:
+        deadline = time.time() + timeout_s
+    if not await wait_until_holdable(node, deadline):
         log.info("node %s: server %s - no hold for %s", node.name,
                  "still starting" if hold_waits_for(node) == STARTING else f"answering {node.server_inflight()} request(s)", model)
         return False
     if not await order(node, "hold", f"request {model}"):
         return False
-    deadline = time.time() + timeout_s
+    started = time.time()
     while time.time() < deadline:
         if node.upstream_serving == SERVING_OLLAMA and model in node.models:
             return True
         if node.state == "offline":
             return False
         await asyncio.sleep(1)
-    log.warning("node %s: standby Ollama not serving %s %d s after the hold", node.name, model, timeout_s)
+    log.warning("node %s: standby Ollama not serving %s %d s after the hold", node.name, model, round(time.time() - started))
     return False
 
 
