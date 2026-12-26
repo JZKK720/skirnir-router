@@ -47,9 +47,9 @@ import (
 // holdWait: how long Hold waits for the server's process tree to end. Stopping is a job kill; a few seconds suffice.
 const holdWait = 30 * time.Second
 
-// fallbackDrain: how long a release waits for answers still running on the standby Ollama (a voice reply takes seconds,
-// a long chat answer can take a minute) before it stops it anyway.
-const fallbackDrain = 2 * time.Minute
+// fallbackDrain: how long a release waits for answers still running on the standby Ollama before it stops it.
+// 0 = no deadline: every accepted answer finishes first, regardless of its duration (ADR-0221).
+const fallbackDrain = time.Duration(0)
 
 // upstreamSampleEvery: how often the agent samples the running upstream (models, RAM need) and re-checks a block.
 const upstreamSampleEvery = 30 * time.Second
@@ -445,9 +445,9 @@ func (u *upstreamHold) startFallback(now time.Time) {
 	}
 }
 
-// stopFallback: let the answers running on the standby finish (at most fallbackDrain), then stop it, so the upstream
-// gets the whole card. Requests stay on the standby until then: the router sends new ones elsewhere once the watcher
-// reports the release. False = there was no standby to stop.
+// stopFallback: let every answer running on the standby finish, then stop it, so the upstream gets the whole card.
+// Requests stay on the standby until then: the router sends new ones elsewhere once the watcher reports the release.
+// False = there was no standby to stop.
 func (u *upstreamHold) stopFallback() bool {
 	if !u.fbRunning {
 		return false
@@ -508,9 +508,13 @@ func (s *upstreamSwitch) set(on bool) {
 	s.mu.Unlock()
 }
 
-// drain waits until no request runs on the standby; false = still some after wait.
+// drain waits until no request runs on the standby. A positive wait is a deadline; wait <= 0 waits without a deadline.
+// False only when a positive deadline expires while requests are still running.
 func (s *upstreamSwitch) drain(wait time.Duration) bool {
-	deadline := time.Now().Add(wait)
+	var deadline time.Time
+	if wait > 0 {
+		deadline = time.Now().Add(wait)
+	}
 	for {
 		s.mu.Lock()
 		n := s.inflight
@@ -518,7 +522,7 @@ func (s *upstreamSwitch) drain(wait time.Duration) bool {
 		if n == 0 {
 			return true
 		}
-		if !time.Now().Before(deadline) {
+		if wait > 0 && !time.Now().Before(deadline) {
 			return false
 		}
 		time.Sleep(200 * time.Millisecond)
