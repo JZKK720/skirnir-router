@@ -223,7 +223,7 @@ assess(node, tier, ctx, now):
         else                                  -> ok, no budget (the server sizes itself to the card)
     switch to the standby (server answers, the standby's store has the model):
         memory pressure                       -> memory_pressure
-        else fit against card_budget_gib(node.state)
+        else fit against standby_budget_gib(node.state) (card on a GPU node, main memory without one)
     loaded with enough context                -> ok, no budget
     memory pressure                           -> memory_pressure
     fit against budget_gib (free VRAM + Ollama's own - reserve; without a GPU, ADR-0102: available RAM + Ollama's
@@ -274,9 +274,10 @@ judged before the model's, so an open node breaker still reads `node_failing`. J
 
 Budgets share helpers: `nodes.empty_room_gib(node, state)` is the empty node minus that state's reserve, the card or,
 on a node without a GPU, its main memory (`budget_gib` without a fresh report, the residency room, the too-large test);
-`Node.card_budget_gib(state)` is the card minus reserve, desktop baseline and foreign VRAM (standby switch with the
-node's own reserve); `Node.prewarm_budget_gib(now)` is that with the free reserve on a GPU node, and the request budget
-from available RAM on a node without one. `role_possible_when_free` uses only the too-large test, since it asks past busy, draining and the breaker.
+`Node.card_budget_gib(state)` is the card minus reserve, desktop baseline and foreign VRAM; `Node.standby_budget_gib()`
+is that with the node's own reserve on a GPU node, and `empty_room_gib(self, state)` (main memory minus the larger
+reserve) on a node without one; `Node.prewarm_budget_gib(now)` is that with the free reserve on a GPU node, and the
+request budget from available RAM on a node without one. `role_possible_when_free` uses only the too-large test, since it asks past busy, draining and the breaker.
 `test/selftest_node_assessment.py` asserts over a matrix of node states that selection, explanation, blockers and probe
 agree.
 
@@ -531,6 +532,11 @@ things: answers running on the server, which the hold would break off (ADR-0036)
 and whose models the agent has not listed yet (ADR-0174). A start after a release keeps the models listed and is not
 waited for. Why: [ADR-0174](../docs/adr/0174-no-hold-while-the-openai-compatible-server-is-starting.md).
 
+`_route_inner` passes the request's admission deadline (`_Acquire.deadline_at`) to `proxy.dispatch` and the relay hands
+it to `openai_node.ensure_loaded` and `ensure_standby` (ADR-0223): a release that waits for a long accepted standby
+answer is waited for within the request's own budget, not the fixed 180 s default. Without a deadline the default stays.
+Why: [ADR-0223](../docs/adr/0223-a-request-waits-for-a-standby-release-within-its-admission-deadline.md).
+
 ```
 openai_node.hold_waits_for(node):
     upstream_state starting and no model with digest openai:<id> listed (models_unknown) -> starting
@@ -586,9 +592,10 @@ prewarm(node, reason):              loads_single_models and outside the upstream
                                         announce_load, load_and_wait(wake=False), finish_load, journal prewarm (api)
                                     else as before (release a held server, or the standby Ollama's plan)
 
-openai_node.ensure_loaded(node, m): is_loaded -> True
-                                    loads_single_models -> load_and_wait(node, m, 180 s)
-                                    else as before (release order, wait)
+openai_node.ensure_loaded(node, m, timeout, deadline=None): is_loaded -> True
+                                    loads_single_models -> load_and_wait(node, m, deadline - now or 180 s)
+                                    else as before (release order, wait until deadline or now + timeout)
+                                    (the request path passes its admission deadline as `deadline`, ADR-0223)
 
 llama_server.load_and_wait(node, m, timeout, wake):
     a load of m under way (LOADING) -> wait for it

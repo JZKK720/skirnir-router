@@ -300,8 +300,10 @@ The router image runs the same program with the same `config.yaml` and the same 
 [ADR-0121](adr/0121-the-router-image-installs-its-own-complete-hash-lock-on-the-official-python-image.md); how it works:
 [design/router-container.md](../design/router-container.md)). `router/Dockerfile` builds on the digest-pinned
 `python:3.15-slim-trixie` and installs Python packages only from the hash-locked `router/requirements-container-lock.txt`
-(wheels only, amd64 and arm64). The router runs as uid/gid 10001 (`skirnir-router`) without capabilities; no secret is
-in the image. There is no image in a registry yet: build it from a release or clone.
+(wheels only, amd64). The router runs as uid/gid 10001 (`skirnir-router`) without capabilities; no secret is in the
+image. A `linux/amd64` image is published to GitHub Container Registry (`ghcr.io/<owner>/skirnir-router`) from `main`
+and `v*` tags ([ADR-0225](adr/0225-the-router-image-is-published-to-github-container-registry.md)); build locally from a
+release or clone when you need another architecture:
 
 ```bash
 docker build -t skirnir-router router/                  # Podman: podman build --format docker -t skirnir-router router/
@@ -326,7 +328,7 @@ docker build -t skirnir-router router/                  # Podman: podman build -
    ```bash
    mkdir config
    docker run --rm -it --user 0:0 -v "$PWD/config:/etc/skirnir-router" skirnir-router \
-     --init /etc/skirnir-router --public-url https://<name>:11435
+     --init /etc/skirnir-router --public-url https://<name>:21435
    ```
 
    It asks for the web UI password, shows the client token **once** and prints the posture report.
@@ -339,10 +341,12 @@ docker build -t skirnir-router router/                  # Podman: podman build -
 5. `docker compose up -d`, then `docker compose ps` (state `healthy`) and `docker compose logs router`.
 
 `compose.yaml` runs the router as uid 10001 on a read-only root file system without capabilities and without privilege
-gain; only the two volumes and a small `/tmp` are writable. It publishes both ports on all host addresses: firewall them
-as in [Firewall](#firewall), or write `127.0.0.1:11434:11434` behind a reverse proxy. Docker forwards published ports
+gain; only the two volumes and a small `/tmp` are writable. It publishes the router's API and control ports on host
+**21434** and **21435**, leaving the host's default Ollama ports **11434** and **11435** free; inside the container the
+router still listens on 11434 and 11435. Firewall the published ports as in [Firewall](#firewall), or write
+`127.0.0.1:21434:11434` behind a reverse proxy. Docker forwards published ports
 before ufw's and firewalld's usual rules see them; restrict them in Docker's `DOCKER-USER` chain or publish them on one
-host address (`192.0.2.10:11435:11435`). A bind mount instead of a volume
+host address (`192.0.2.10:21435:11435`). A bind mount instead of a volume
 for the state or logs must belong to uid 10001 (`sudo chown 10001:10001 <folder>`, mode 0700). Unraid, TrueNAS and
 Synology: the same mounts, environment, user 10001:10001 and the read-only option in their container settings.
 
@@ -360,8 +364,8 @@ changing its configuration and certificates, so the posture report does not list
 **Optional services** stay off unless their profile is named: `docker compose --profile sessions up -d` adds PostgreSQL
 for `router.session_store` (password in its own `postgres.env`; the posture report keeps `session_store_unverified_tls`
 until PostgreSQL has TLS), `--profile decision` the embedding decision service (`docker build -t skirnir-embed
-decision-embed/` first, endpoint `http://embed:8082`). Agents stay native binaries on the GPU nodes and connect to
-`https://<name>:11435` as with any router.
+decision-embed/` first, endpoint `http://embed:8082`). Agents stay native binaries on the GPU nodes and connect to the
+container router's control port on `https://<name>:21435`.
 
 On a single host the session store needs no PostgreSQL: `SKIRNIR_SESSION_DSN=sqlite:///sessions.db` in `secrets.env` keeps it as an owner-only file in the `state` volume (ADR-0114; the image has Python's `sqlite3`); back it up as `sessions.db` in
 [operations](operations.md#what-to-back-up).

@@ -196,7 +196,7 @@ reports it as `meta.n_ctx` in `/v1/models`), so write the tier's `num_ctx` to ma
 **Freeing the GPU for a game** (router 0.11.0, agent 0.22.0): such a server cannot unload its model. With
 `tunnel.upstream_child` naming the child that runs it, the router stops the server when the node turns busy and starts it
 again when the node is free (where Ollama nodes are prewarmed) or when a request needs the model; that request waits until
-the model is loaded, up to three minutes. The agent reports the server as *held* or *starting* instead of unreachable, and
+the model is loaded, up to its admission deadline (three minutes without one). The agent reports the server as *held* or *starting* instead of unreachable, and
 its Home Assistant device takes loaded models and GPU memory from that report. Without `upstream_child` a busy node keeps
 its model and is only skipped.
 
@@ -258,8 +258,10 @@ tunnel:
 
 The agent reports Ollama's models (OLLAMA `serving: "ollama"`) together with the held server's, and the router treats the
 node as an Ollama node meanwhile: `busy_ok` models run during the game, anything else is unloaded as usual. A request for
-the server's model, or prewarm once the node is free, releases the server; the agent lets running answers on the standby
-finish (at most two minutes), stops it, and only then starts the server, so the two never share the card. Since agent
+the server's model, or prewarm once the node is free, releases the server; the agent lets every running answer on the
+standby finish, without a fixed deadline, stops it, and only then starts the server, so the two never share the card. On a
+node without a GPU (`gpu_present: false`), the switch budget is the reported main memory minus the larger reserve, like a
+cold load, not the card budget. Since agent
 0.38.0 the standby is the agent's managed Ollama and gets the router's Ollama updates; the swap waits for a running switch
 and, while the standby is stopped, happens in that gap without starting it (ADR-0158,
 [operations.md](operations.md#ollama-updates)). Before, the standby was left out and the node reported `ollama_managed: false`.
@@ -309,7 +311,8 @@ release alone gives the need (the rise of `MemAvailable`, which leaves the page 
 while the standby is stopped (heartbeat `standby_models`, read from its model store `OLLAMA_MODELS/manifests`). A request
 whose model only the standby has may then hold the server, as a concrete model or as a role tier: the node is a cold
 candidate with the penalty `modes.score.switch` (default 60), so any node that has the model without switching wins.
-The request waits until the standby serves, up to three minutes, and then runs as an ordinary Ollama request. Strata
+The request waits until the standby serves, up to its admission deadline (at most `modes.admission.max_wait_s` or
+`routing.deadline_ms`; three minutes for callers that do not pass one), and then runs as an ordinary Ollama request. Strata
 comes back the existing way: with the next request for its model, or through the residency check once the standby's
 model has been idle for `residency_idle_s`. The UI marks such models with ↻ in its model lists and models no node can
 serve with ✕.

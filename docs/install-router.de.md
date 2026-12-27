@@ -308,9 +308,11 @@ Das Router-Image führt dasselbe Programm mit derselben `config.yaml` und densel
 [ADR-0121](adr/0121-the-router-image-installs-its-own-complete-hash-lock-on-the-official-python-image.md); wie es
 funktioniert: [design/router-container.md](../design/router-container.md)). `router/Dockerfile` baut auf dem per Digest
 festgelegten `python:3.15-slim-trixie` auf und installiert Python-Pakete nur aus der hash-gesperrten
-`router/requirements-container-lock.txt` (nur Wheels, amd64 und arm64). Der Router läuft als uid/gid 10001
-(`skirnir-router`) ohne Capabilities; im Image steckt kein Secret. Ein Image in einer Registry gibt es noch nicht: aus
-einem Release oder Klon bauen.
+`router/requirements-container-lock.txt` (nur Wheels, amd64). Der Router läuft als uid/gid 10001
+(`skirnir-router`) ohne Capabilities; im Image steckt kein Secret. Ein `linux/amd64`-Image wird aus `main` und `v*`-Tags
+in die GitHub Container Registry veröffentlicht (`ghcr.io/<owner>/skirnir-router`,
+[ADR-0225](adr/0225-the-router-image-is-published-to-github-container-registry.md)); für andere Architekturen lokal
+aus einem Release oder Klon bauen:
 
 ```bash
 docker build -t skirnir-router router/                  # Podman: podman build --format docker -t skirnir-router router/
@@ -337,7 +339,7 @@ wiederholt ihn.)
    ```bash
    mkdir config
    docker run --rm -it --user 0:0 -v "$PWD/config:/etc/skirnir-router" skirnir-router \
-     --init /etc/skirnir-router --public-url https://<name>:11435
+     --init /etc/skirnir-router --public-url https://<name>:21435
    ```
 
    Es fragt das Passwort der Web-UI, zeigt das Client-Token **einmal** und gibt den Posture-Bericht aus.
@@ -350,13 +352,15 @@ wiederholt ihn.)
 5. `docker compose up -d`, dann `docker compose ps` (Zustand `healthy`) und `docker compose logs router`.
 
 `compose.yaml` startet den Router als uid 10001 auf einem nur lesbaren Root-Dateisystem, ohne Capabilities und ohne
-Rechteerweiterung; schreibbar sind nur die beiden Volumes und ein kleines `/tmp`. Beide Ports werden auf allen
-Host-Adressen veröffentlicht: per Firewall einschränken wie unter [Firewall](#firewall), oder hinter einem Reverse
-Proxy `127.0.0.1:11434:11434` schreiben. Docker leitet veröffentlichte Ports weiter, bevor die üblichen Regeln von ufw
-und firewalld sie sehen; in Dockers Kette `DOCKER-USER` einschränken oder auf einer Host-Adresse veröffentlichen
-(`192.0.2.10:11435:11435`). Ein Bind-Mount statt eines Volumes für Zustand oder Logs muss uid 10001
-gehören (`sudo chown 10001:10001 <ordner>`, Modus 0700). Unraid, TrueNAS und Synology: dieselben Mounts, dieselbe
-Umgebung, Benutzer 10001:10001 und die Nur-lesen-Option in deren Container-Einstellungen.
+Rechteerweiterung; schreibbar sind nur die beiden Volumes und ein kleines `/tmp`. Es veröffentlicht die API- und
+Steuer-Ports des Routers auf den Host-Ports **21434** und **21435** und lässt die Standard-Ollama-Ports **11434** und
+**11435** frei; im Container lauscht der Router weiterhin auf 11434 und 11435. Die veröffentlichten Ports per Firewall
+einschränken wie unter [Firewall](#firewall), oder hinter einem Reverse-Proxy `127.0.0.1:21434:11434` schreiben. Docker
+leitet veröffentlichte Ports weiter, bevor die üblichen Regeln von ufw und firewalld sie sehen; in Dockers Kette
+`DOCKER-USER` einschränken oder auf einer Host-Adresse veröffentlichen (`192.0.2.10:21435:11435`). Ein Bind-Mount statt
+eines Volumes für Zustand oder Logs muss uid 10001 gehören (`sudo chown 10001:10001 <ordner>`, Modus 0700). Unraid,
+TrueNAS und Synology: dieselben Mounts, dieselbe Umgebung, Benutzer 10001:10001 und die Nur-lesen-Option in deren
+Container-Einstellungen.
 
 **Befehle** laufen in einem Wegwerf-Container mit den Mounts und dem Konto des Dienstes, z. B.
 `docker compose run --rm router --check /etc/skirnir-router/config.yaml --files`, `... --posture
@@ -374,7 +378,7 @@ Mount hält den Router davon ab, Konfiguration und Zertifikate zu ändern, desha
 fügt PostgreSQL für `router.session_store` hinzu (Passwort in einer eigenen `postgres.env`; der Posture-Bericht behält
 `session_store_unverified_tls`, bis PostgreSQL TLS hat), `--profile decision` den Embedding-Entscheidungsdienst (vorher
 `docker build -t skirnir-embed decision-embed/`, Endpunkt `http://embed:8082`). Agenten bleiben native Programme auf den
-GPU-Knoten und verbinden sich wie bei jedem Router mit `https://<name>:11435`.
+GPU-Knoten und verbinden sich mit dem Steuer-Port des Container-Routers auf `https://<name>:21435`.
 
 Auf einem einzelnen Host braucht der Session-Store kein PostgreSQL: `SKIRNIR_SESSION_DSN=sqlite:///sessions.db` in `secrets.env` legt ihn als nur für den Besitzer lesbare Datei im Volume `state` ab (ADR-0114, das Image hat das `sqlite3` von Python); gesichert wird er wie `sessions.db` in [Betrieb](operations.de.md#was-sichern).
 

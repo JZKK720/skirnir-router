@@ -12,7 +12,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "router"))
-from skirnir_router import config, nodes, openai_node, poll, state  # noqa: E402
+from skirnir_router import config, nodes, openai_node, poll, proxy, state  # noqa: E402
 
 FAILS = []
 MODEL = "big-moe"
@@ -55,6 +55,11 @@ def push(n, ps, upstream_state=None, now=None):
 
 
 LOADED = [{"name": MODEL, "digest": f"openai:{MODEL}", "size_vram": 0, "context_length": 131072}]
+
+
+async def agent_loads_after(target, delay):
+    await asyncio.sleep(delay)
+    push(target, LOADED)
 
 
 async def settle():
@@ -147,6 +152,58 @@ async def main():
     u = node(releasable=False)
     push(u, [], upstream_state="held")
     check("cannot be started by the router -> False at once", await openai_node.ensure_loaded(u, MODEL, timeout_s=5) is False)
+
+    # ADR-0223: a request waits for the release within its admission deadline, not the fixed start-wait default.
+    r2 = node()
+    push(r2, [], upstream_state="held")
+    r2.state = "free"
+    later = asyncio.ensure_future(agent_loads_after(r2, 0.4))
+    ok = await openai_node.ensure_loaded(r2, MODEL, timeout_s=0.1, deadline=time.time() + 3)
+    await later
+    check("deadline overrides the short timeout: a long release still waits for the server", ok is True,
+          f"ok={ok} after {time.time():.1f}")
+    s2 = node()
+    push(s2, [], upstream_state="starting")
+    s2.state = "free"
+    t0 = time.time()
+    ok = await openai_node.ensure_loaded(s2, MODEL, timeout_s=30, deadline=time.time() + 0.2)
+    check("an earlier deadline bounds the wait instead of timeout_s", ok is False and time.time() - t0 < 1.5,
+          f"ok={ok} after {time.time() - t0:.2f} s")
+    # Review: a deadline that has already passed must send no release or hold order.
+    e = node()
+    push(e, [], upstream_state="held")
+    e.state = "free"
+    ok = await openai_node.ensure_loaded(e, MODEL, timeout_s=5, deadline=time.time() - 1)
+    check("expired deadline -> no release order", ok is False and e.tunnel.ws.sent == [], str(e.tunnel.ws.sent))
+    e2 = node()
+    push(e2, [], upstream_state="answering")
+    e2.state = "free"
+    ok = await openai_node.ensure_standby(e2, "some-standby-model", timeout_s=5, deadline=time.time() - 1)
+    check("expired deadline -> no hold order", ok is False and e2.tunnel.ws.sent == [], str(e2.tunnel.ws.sent))
+
+    # dispatch hands the admission deadline to the relay (and therefore to its release/standby waits)
+    seen = {}
+
+    class FakeRelay:
+        def __init__(self, request, path, body, role, tier, ctx, node, tier_idx, shape, req, deadline=None):
+            seen["deadline"] = deadline
+
+        async def run(self):
+            return "relay-ran"
+
+    class Raw:
+        def get(self, key, default=None):
+            return default
+
+    real_relay = proxy._Relay
+    proxy._Relay = FakeRelay
+    try:
+        deadline = time.time() + 42
+        answer = await proxy.dispatch(Raw(), "/api/chat", {"messages": []}, {"name": "r", "exposed": "r", "tiers": []},
+                                      {"model": MODEL, "num_ctx": 4096}, 4096, n, 0, deadline=deadline)
+    finally:
+        proxy._Relay = real_relay
+    check("dispatch passes the admission deadline to the relay", answer == "relay-ran" and seen.get("deadline") == deadline, str(seen))
 
     snap = n.snapshot(time.time())
     check("/admin/state shows the upstream (api, releasable, state, last order)",

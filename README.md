@@ -109,7 +109,8 @@ a safe configuration with the role `standard`. Put the TLS certificate and key f
 firewall: [docs/install-router.md](docs/install-router.md).
 
 **Or as a container** (Docker, Podman, Unraid, TrueNAS): `docker build -t skirnir-router router/`, the same `--init` in a
-one-off container, then `docker compose up -d` with [router/compose.yaml](router/compose.yaml). The image is unprivileged,
+one-off container, then `docker compose up -d` with [router/compose.yaml](router/compose.yaml). The container publishes
+the API on host port 21434 and the control port on 21435, leaving Ollama's 11434/11435 free. The image is unprivileged,
 digest-pinned and hash-locked; steps in [docs/install-router.md#container](docs/install-router.md#container).
 
 **Or behind a reverse proxy** (IIS, nginx, an ingress) on one loopback port, with the proxy's certificate:

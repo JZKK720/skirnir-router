@@ -55,7 +55,9 @@ No secret, configuration or certificate is in the image; `.dockerignore` keeps l
   `compose.yaml` repeats it because Podman's default OCI image format drops `HEALTHCHECK`.
 - **Hardening** in `compose.yaml`: `user: 10001:10001`, `read_only: true`, `cap_drop: [ALL]`,
   `no-new-privileges`, a small `/tmp` tmpfs, configuration `:ro`. This is the container's counterpart of
-  `NoNewPrivileges=`, `CapabilityBoundingSet=`, `ProtectSystem=strict` and `ReadOnlyPaths=` in the unit.
+  `NoNewPrivileges=`, `CapabilityBoundingSet=`, `ProtectSystem=strict` and `ReadOnlyPaths=` in the unit. The compose
+  mapping publishes the router on host ports 21434 (API) and 21435 (control), leaving 11434 and 11435 for the host's
+  Ollama; inside the container the listeners stay 11434 and 11435.
 - **Posture** (ADR-0064, ADR-0083): `ProcessView` reads `/proc/self/mountinfo` and `CapEff` as on a host. A
   configuration folder mounted read-only is a read-only mount, so certificates there are not reported as changeable;
   with no capabilities and uid 10001 nothing above them is writable either. The container itself adds no finding; the
@@ -91,9 +93,18 @@ service, a locally built `skirnir-embed` image). Images from a registry are dige
   temporary folder, one report line per test, the self-tests `ci.yml` names except those of repository tooling ([ADR-0218](../docs/adr/0218-self-tests-run-in-parallel-each-in-its-own-process-and-temporary-folder.md)). It runs on Linux or inside WSL; under Git Bash (MSYS2) or Cygwin, which
   rewrite the container paths it passes, it refuses before building anything and names the `wsl` command instead.
 
+## Publishing
+
+`.github/workflows/router-image.yml` publishes `router/Dockerfile` for `linux/amd64` to
+`ghcr.io/<owner>/skirnir-router` on pushes to `main` and `v*` tags (workflow dispatch too): `sha-<12>` and the router
+`VERSION` on every push, `main` for pushes to `main` and `latest` for tags ([ADR-0225](../docs/adr/0225-the-router-image-is-published-to-github-container-registry.md)).
+It uses the job's `GITHUB_TOKEN` (`contents: read`, `packages: write`) and pins its action to a full commit SHA; pull
+requests are not published, and the existing `container` job stays the build and smoke gate. The container lock ships
+x86_64 wheels only, so no other architecture is published.
+
 ## Not yet
 
-- **Publishing.** CI builds and tests the image but pushes it nowhere. Publishing to a registry, with an SBOM and build
-  provenance from the release workflow (ADR-0116), is the maintainer's release decision; until then operators build
-  the image from a release or clone.
+- **SBOM and attestation for the image.** The release workflow attests the source archive and agent binaries (ADR-0139,
+  ADR-0075); the registry image currently carries the Dockerfile build without a separate SBOM or build-provenance
+  attestation.
 - **Agent container.** The agent stays a native binary on the GPU node (ADR-0116).

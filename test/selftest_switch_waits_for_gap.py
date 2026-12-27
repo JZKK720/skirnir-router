@@ -119,6 +119,32 @@ async def main():
     check("ensure_standby: hold only after the running answer ended, then True",
           ok and [o for o, _ in ORDERS] == ["hold"] and ORDERS[0][1] >= t_end[0], str(ORDERS))
 
+    # ADR-0223: the admission deadline bounds both the gap wait and the standby start, overriding the fixed default.
+    n = server_node()
+    run_request(n, BIG)
+    run_request(n, DENSE)
+    ORDERS.clear()
+
+    async def answer_then_standby():
+        await asyncio.sleep(0.25)
+        end_request(n, BIG)
+        while not ORDERS:   # ensure_standby sends the hold after the gap
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+        n.upstream_serving, n.models = openai_node.SERVING_OLLAMA, {BIG, DENSE}
+    asyncio.get_running_loop().create_task(answer_then_standby())
+    ok = await openai_node.ensure_standby(n, DENSE, timeout_s=0.1, deadline=time.time() + 3)
+    check("ensure_standby: deadline overrides the short timeout for gap and standby wait",
+          ok and [o for o, _ in ORDERS] == ["hold"], str(ORDERS))
+    n = server_node()
+    run_request(n, BIG)
+    run_request(n, DENSE)
+    ORDERS.clear()
+    t0 = time.time()
+    ok = await openai_node.ensure_standby(n, DENSE, timeout_s=30, deadline=time.time() + 0.2)
+    check("ensure_standby: an earlier deadline bounds the wait instead of timeout_s",
+          ok is False and ORDERS == [] and time.time() - t0 < 1.5, f"{ORDERS} after {time.time() - t0:.2f} s")
+
     # 4) The verdict when the wait runs out
     n = server_node()
     run_request(n, BIG)

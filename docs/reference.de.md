@@ -194,7 +194,7 @@ gesendet: Der Kontext des Servers steht beim Start fest (Strata meldet ihn als `
 **GPU freigeben fürs Spielen** (Router 0.11.0, Agent 0.22.0): Ein solcher Server kann sein Modell nicht entladen. Nennt
 `tunnel.upstream_child` das Kind, das ihn betreibt, hält der Router den Server an, sobald der Knoten busy wird, und startet
 ihn wieder, wenn der Knoten frei ist (dort, wo Ollama-Knoten vorgeladen werden) oder eine Anfrage das Modell braucht; diese
-Anfrage wartet, bis das Modell geladen ist, höchstens drei Minuten. Der Agent meldet den Server als *angehalten* oder
+Anfrage wartet, bis das Modell geladen ist, bis zu ihrer Admission-Frist (ohne Frist drei Minuten). Der Agent meldet den Server als *angehalten* oder
 *startend* statt als nicht erreichbar, und sein Home-Assistant-Gerät nimmt geladene Modelle und Grafikspeicher aus dieser
 Meldung. Ohne `upstream_child` behält ein busy Knoten sein Modell und wird nur übersprungen.
 
@@ -260,8 +260,9 @@ tunnel:
 Der Agent meldet die Modelle von Ollama (OLLAMA `serving: "ollama"`) zusammen mit denen des angehaltenen Servers, und der
 Router behandelt den Knoten so lange als Ollama-Knoten: `busy_ok`-Modelle laufen während des Spiels, alles andere wird wie
 üblich entladen. Eine Anfrage für das Modell des Servers oder das Vorladen, sobald der Knoten frei ist, gibt den Server
-wieder frei; der Agent lässt laufende Antworten auf dem Ersatz fertig laufen (höchstens zwei Minuten), stoppt ihn und
-startet erst dann den Server, sodass sich beide nie die Karte teilen. Seit Agent 0.38.0 ist der Ersatz das vom Agenten
+wieder frei; der Agent lässt jede laufende Antwort auf dem Ersatz fertig laufen (ohne feste Zeitgrenze), stoppt ihn und
+startet erst dann den Server, sodass sich beide nie die Karte teilen. Auf einem Knoten ohne GPU (`gpu_present: false`) ist
+das Wechselbudget der gemeldete Hauptspeicher minus der größeren Reserve, wie beim Kaltladen, nicht das Kartenbudget. Seit Agent 0.38.0 ist der Ersatz das vom Agenten
 verwaltete Ollama und bekommt die Ollama-Updates des Routers; der Tausch wartet auf einen laufenden Wechsel und geschieht,
 solange der Ersatz angehalten ist, in dieser Lücke, ohne ihn zu starten (ADR-0158,
 [operations.de.md](operations.de.md#ollama-updates)). Vorher blieb der Ersatz aussen vor, und der Knoten meldete
@@ -313,7 +314,8 @@ Bedarf (der Anstieg von `MemAvailable`, der den Seitencache auslässt).
 solange dieser gestoppt ist (Heartbeat `standby_models`, gelesen aus seinem Modellspeicher `OLLAMA_MODELS/manifests`). Eine
 Anfrage, deren Modell nur der Ersatz hat, darf dann den Server anhalten, als konkretes Modell oder als Rollen-Stufe: Der Knoten
 ist ein kalter Kandidat mit dem Abzug `modes.score.switch` (Standard 60), sodass jeder Knoten gewinnt, der das Modell ohne
-Umschalten hat. Die Anfrage wartet, bis der Ersatz bedient, höchstens drei Minuten, und läuft dann als gewöhnliche
+Umschalten hat. Die Anfrage wartet, bis der Ersatz bedient, bis zu ihrer Admission-Frist (höchstens `modes.admission.max_wait_s` bzw.
+`routing.deadline_ms`; drei Minuten für Aufrufer ohne Frist), und läuft dann als gewöhnliche
 Ollama-Anfrage. Strata kommt auf dem bekannten Weg zurück: mit der nächsten Anfrage für sein Modell oder über die
 Residenz-Prüfung, sobald das Modell des Ersatzes `residency_idle_s` lang ungenutzt war. Die UI markiert solche Modelle in
 ihren Modelllisten mit ↻ und Modelle, die kein Knoten bedienen kann, mit ✕.
