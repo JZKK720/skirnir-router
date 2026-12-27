@@ -203,9 +203,43 @@ class ComposeTests(unittest.TestCase):
             if name != "router":
                 self.assertTrue(service.get("profiles"), f"{name} must sit behind a profile")
 
+    def test_published_ports_leave_host_ollama_ports_clear(self):
+        self.assertEqual(self.router["ports"], ["21434:11434", "21435:11435"])
+
     def test_healthcheck_matches_the_image(self):
         self.assertEqual(self.router["healthcheck"]["test"],
                          ["CMD", "python", "/opt/skirnir-router/container/healthcheck.py"])
+
+
+class RegistryWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.workflow = yaml.safe_load(read(".github", "workflows", "router-image.yml"))
+        self.triggers = self.workflow.get("on", self.workflow.get(True)) or {}
+        self.job = self.workflow["jobs"]["publish"]
+
+    def test_publishes_only_after_main_or_tag_pushes(self):
+        self.assertEqual(set(self.triggers), {"push", "workflow_dispatch"})
+        self.assertNotIn("pull_request", self.triggers)
+        self.assertEqual(self.triggers["push"]["branches"], ["main"])
+        self.assertEqual(self.triggers["push"]["tags"], ["v*"])
+
+    def test_uses_minimal_token_permissions(self):
+        self.assertEqual(self.workflow["permissions"], {"contents": "read"})
+        self.assertEqual(self.job["permissions"], {"contents": "read", "packages": "write"})
+
+    def test_actions_are_pinned(self):
+        for step in self.job["steps"]:
+            if "uses" in step:
+                self.assertRegex(step["uses"], r"^actions/checkout@[0-9a-f]{40}$")
+
+    def test_tags_cover_commit_version_main_and_latest(self):
+        push = [s for s in self.job["steps"] if s.get("name") == "Push the router image"][0]["run"]
+        self.assertIn("sha-${SHA:0:12}", push)
+        self.assertIn("$IMAGE:$VERSION", push)
+        self.assertIn("refs/heads/main", push)
+        self.assertIn("refs/tags/v*", push)
+        self.assertIn('$IMAGE:main', push)
+        self.assertIn('$IMAGE:latest', push)
 
 
 @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("bash"), "stand-in commands need a Linux shell")

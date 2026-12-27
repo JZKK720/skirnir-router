@@ -1,0 +1,74 @@
+name: Router image
+
+# ADR-0225: publish the router container image to GitHub Container Registry from main and from release tags. The image
+# is the same Dockerfile and pinned base the CI "container" job builds and tests (ADR-0116, ADR-0121); this workflow only
+# authenticates with the job's GITHUB_TOKEN (packages: write), never with a long-lived secret. amd64 only, because the
+# container lock ships x86_64 wheels only (test/selftest_container_image.py).
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: router-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and push ghcr.io/skirnir-router
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the router version
+        id: meta
+        run: |
+          set -euo pipefail
+          ver=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' router/skirnir_router/common.py)
+          case "$ver" in *[!0-9.]*|"") echo "unexpected router version '$ver'"; exit 1 ;; esac
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/skirnir-router" >> "$GITHUB_OUTPUT"
+      - name: Log in to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Build the router image
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 \
+            -t "$IMAGE:sha-${SHA:0:12}" \
+            -t "$IMAGE:$VERSION" \
+            router/
+      - name: Push the router image
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          SHA: ${{ github.sha }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          tags=("$IMAGE:sha-${SHA:0:12}" "$IMAGE:$VERSION")
+          if [ "${REF:-}" = refs/heads/main ]; then
+            docker tag "$IMAGE:$VERSION" "$IMAGE:main"
+            tags+=("$IMAGE:main")
+          fi
+          if [[ "${REF:-}" == refs/tags/v* ]]; then
+            docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
+            tags+=("$IMAGE:latest")
+          fi
+          for t in "${tags[@]}"; do docker push "$t"; done

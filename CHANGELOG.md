@@ -1,5 +1,22 @@
 # Changelog
 
+## Router image is published to GHCR (unreleased; router and agent unchanged)
+
+- `.github/workflows/router-image.yml` now builds the router image from `origin/main` pushes and `v*` tags and pushes it
+  to `ghcr.io/<owner>/skirnir-router` for `linux/amd64` (ADR-0225, proposed; extends ADR-0116 and ADR-0121). Every push
+  gets `sha-<12>` and the router `VERSION` tag; `main` pushes also get `:main`, and `v*` tags also get `:latest`.
+  Authentication uses the job's `GITHUB_TOKEN` with `contents: read` and `packages: write`, and the checkout action is
+  pinned to a full commit SHA. Pull requests are not published; the existing `container` job remains the build and smoke
+  gate. New cases in `test/selftest_container_image.py`; installation guide (EN/DE) names the registry image.
+
+## Router 0.80.3: the container leaves Ollama's host ports free (unreleased; agent unchanged)
+
+- The compose example published the router on host ports 11434 and 11435, so starting or rebuilding it could claim the
+  ports Ollama Desktop uses for its API and cloud connection. `router/compose.yaml` now publishes `21434:11434` and
+  `21435:11435`: the router keeps its usual ports inside the container and host 11434/11435 stay free for Ollama
+  (ADR-0224). Clients and agents using the container reach the API on 21434 and the control port on 21435. New check in
+  `test/selftest_container_image.py`.
+
 ## ADR-0216 to ADR-0220 accepted (unreleased; router and agent unchanged)
 
 - The maintainer accepted the five decisions of router 0.77.0 to 0.80.0 and of the parallel self-tests: the spill gate
@@ -187,6 +204,7 @@ version numbers; this table maps them. Details and the German summary are in eac
 
 | Tag | Date | Router | Agent | What changed |
 |---|---|---|---|---|
+| v0.86.3 (unreleased) | 2026-12-27 | 0.80.3 | 0.46.1 | **Router 0.80.3: the container publishes on host ports 21434/21435 and leaves Ollama's 11434/11435 free (ADR-0224, proposed).** No breaking change for host installs and no new configuration key. `router/compose.yaml` maps `21434:11434` and `21435:11435`; inside the container the listeners stay 11434/11435. Clients and agents using the container router reach the API on 21434 and the control port on 21435. New check in `test/selftest_container_image.py`; container docs (EN/DE) updated. Agent unchanged. |
 | v0.86.2 (unreleased) | 2026-12-26 | 0.80.2 | 0.46.1 | **Router 0.80.2: a release or standby wait follows the request's admission deadline instead of a fixed 180 s (ADR-0223, proposed; follows ADR-0221).** No breaking change and no new configuration key. After the agent's standby drain stopped having a deadline (ADR-0221), a request for the held server's model that arrived during a long standby answer still gave up after `START_WAIT_S` (180 s), although its own admission budget was open. `_route_inner` now passes `_Acquire.deadline_at` through `proxy.dispatch` and the relay into `openai_node.ensure_loaded` and `ensure_standby` as an optional `deadline`; both use it instead of `timeout_s` when given, and direct callers without one keep the old fixed wait. New checks in `test/selftest_openai_node_release.py` and `test/selftest_switch_waits_for_gap.py`. Agent unchanged. |
 | v0.86.1 (unreleased) | 2026-12-26 | 0.80.1 | 0.46.1 | **Router 0.80.1 and agent 0.46.1: standby releases wait for running answers without a fixed two-minute cap, and nodes without a GPU budget standby switches by main memory (ADR-0221, ADR-0222, proposed; refines ADR-0033, ADR-0036, ADR-0102, ADR-0108).** No breaking change and no new configuration key. `fallbackDrain` is 0 (no deadline), so a release waits until accepted standby answers finish, then stops the standby and starts the server; positive waits still expire. `Node.standby_budget_gib()` on a node with `gpu_present: false` uses `empty_room_gib(self, state)`, the reported main memory minus the larger reserve, instead of the zero card. New Go tests in `agent/upstream_hold_drain_test.go`; updated Python checks in `test/selftest_cpu_node.py` and `test/selftest_node_assessment.py`. |
 | [v0.86.0](https://github.com/psewar/skirnir/releases/tag/v0.86.0) | 2026-12-21 | 0.80.0 | 0.46.0 | **Router 0.80.0: text packs rewrite numbers, units and franc amounts before speech synthesis (ADR-0220, proposed; extends ADR-0185).** No breaking change: the new key `services.<name>.tts.text` defaults to `off`, which leaves text and sentence splitting as before. The `zonos3` engine reads German text by German conventions, so a decimal point from a model's answer became a date ("24.6 Grad" was read as "24. Juni"), units after a number (`kWh`, `kW`) became guessed words, a thousands apostrophe was misread, and the router's own splitter cut "Fr. 0.26" after the abbreviation. **Now**, with `tts.text: de`: abbreviations, a point before a lower-case word and "<day>. <month>" no longer end a sentence; per sentence a decimal point becomes a decimal comma unless the number is a date, a time or a German thousands group, thousands apostrophes are removed and units after a number or after `pro` are written out. `ch-de` adds Swiss franc amounts (`Fr. 12.50` -> `12 Franken 50`, `CHF 0.26` -> `26 Rappen`). Only what the engine is sent changes; `max_chars`, logs and metrics count the client's text. **Operator:** to use it, set `tts.text: de` or `ch-de` on the TTS service and reload. Docs: reference (EN/DE), `design/speech-services.md`. New self-test `test/selftest_speech_text.py` (in CI), new cases in `test/selftest_speech.py`. |

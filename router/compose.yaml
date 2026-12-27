@@ -28,8 +28,8 @@ services:
     tmpfs: ["/tmp:size=16m,mode=1777"]
     env_file: [secrets.env]
     ports:
-      - "11434:11434"              # API port (clients)
-      - "11435:11435"              # control port (agents' tunnel, web UI); firewall it to GPU nodes and admin machines
+      - "21434:11434"              # API port (clients); host 11434 stays free for Ollama Desktop
+      - "21435:11435"              # control port (agents' tunnel, web UI); firewall it to GPU nodes and admin machines
     volumes:
       - ./config:/etc/skirnir-router:ro
       - state:/var/lib/skirnir-router

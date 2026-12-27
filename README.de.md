@@ -112,8 +112,10 @@ eine sichere Konfiguration mit der Rolle `standard`. TLS-Zertifikat und -Schlüs
 TLS-Varianten und Firewall: [docs/install-router.de.md](docs/install-router.de.md).
 
 **Oder als Container** (Docker, Podman, Unraid, TrueNAS): `docker build -t skirnir-router router/`, dasselbe `--init` in
-einem Wegwerf-Container, dann `docker compose up -d` mit [router/compose.yaml](router/compose.yaml). Das Image läuft ohne
-Rechte, per Digest festgelegt und hash-gesperrt; Schritte in [docs/install-router.de.md#container](docs/install-router.de.md#container).
+einem Wegwerf-Container, dann `docker compose up -d` mit [router/compose.yaml](router/compose.yaml). Der Container
+veröffentlicht die API auf Host-Port 21434 und den Steuer-Port auf 21435 und lässt Ollamas 11434/11435 frei. Das Image
+läuft ohne Rechte, per Digest festgelegt und hash-gesperrt; Schritte in
+[docs/install-router.de.md#container](docs/install-router.de.md#container).
 
 **Oder hinter einem Reverse-Proxy** (IIS, nginx, ein Ingress) auf einem Loopback-Port, mit dem Zertifikat des Proxys:
 `router.hosting.mode: proxy`, siehe [docs/install-router.de.md#hinter-einem-reverse-proxy](docs/install-router.de.md#hinter-einem-reverse-proxy);
