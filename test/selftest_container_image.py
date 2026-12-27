@@ -223,6 +223,11 @@ class RegistryWorkflowTests(unittest.TestCase):
         self.assertEqual(self.triggers["push"]["branches"], ["main"])
         self.assertEqual(self.triggers["push"]["tags"], ["v*"])
 
+    def test_manual_dispatch_cannot_publish_a_feature_branch(self):
+        guard = self.job.get("if", "")
+        self.assertIn("refs/heads/main", guard)
+        self.assertIn("refs/tags/v", guard)
+
     def test_uses_minimal_token_permissions(self):
         self.assertEqual(self.workflow["permissions"], {"contents": "read"})
         self.assertEqual(self.job["permissions"], {"contents": "read", "packages": "write"})

@@ -169,6 +169,17 @@ async def main():
     ok = await openai_node.ensure_loaded(s2, MODEL, timeout_s=30, deadline=time.time() + 0.2)
     check("an earlier deadline bounds the wait instead of timeout_s", ok is False and time.time() - t0 < 1.5,
           f"ok={ok} after {time.time() - t0:.2f} s")
+    # Review: a deadline that has already passed must send no release or hold order.
+    e = node()
+    push(e, [], upstream_state="held")
+    e.state = "free"
+    ok = await openai_node.ensure_loaded(e, MODEL, timeout_s=5, deadline=time.time() - 1)
+    check("expired deadline -> no release order", ok is False and e.tunnel.ws.sent == [], str(e.tunnel.ws.sent))
+    e2 = node()
+    push(e2, [], upstream_state="answering")
+    e2.state = "free"
+    ok = await openai_node.ensure_standby(e2, "some-standby-model", timeout_s=5, deadline=time.time() - 1)
+    check("expired deadline -> no hold order", ok is False and e2.tunnel.ws.sent == [], str(e2.tunnel.ws.sent))
 
     # dispatch hands the admission deadline to the relay (and therefore to its release/standby waits)
     seen = {}

@@ -2,9 +2,9 @@
  "schema_version": 1,
  "status": "completed",
  "base_sha": "ddf85c1039f92a6ce4e5432686cf3ade46b57d84",
- "change_digest": "38fe857afc76121b5ab84de8b927db3edb4d9bb2ff49ec01d87c5c465da52379",
+ "change_digest": "c59bb86c4612e208260a120fc48747dad5f4a3cc5f936cd02f5659372185be54",
  "reviewer": "AI assistant (Copilot SDK in VS Code) change-bound review",
- "summary": "Fork-deployment hardening for the container path: router/compose.yaml maps host 21434/21435 instead of 11434/11435 (ADR-0224), router version 0.80.3, docs/changelog updates, and a new GitHub Actions workflow .github/workflows/router-image.yml that builds router/ and pushes to GHCR on main and v* tags (ADR-0225). The workflow uses only GITHUB_TOKEN with contents: read and packages: write, pins actions/checkout to a full commit SHA, has no pull_request trigger, builds only the existing Dockerfile/container lock, and publishes only linux/amd64. The compose change only moves host port mappings; the router still listens on 11434/11435 inside the container. No change to authentication, control/API authorization, agent enrollment, cloud egress, memory/session stores, signing or update paths. The snapshot also contains the earlier branch commits (ADRs 0221-0223 and the agent/router standby code and tests); they were authored earlier and are not re-reviewed here beyond confirming this change does not touch them.",
+ "summary": "Fork-deployment hardening for the container path: router/compose.yaml maps host 21434/21435 instead of 11434/11435 (ADR-0224), router version 0.80.3, docs/changelog updates, and a new GitHub Actions workflow .github/workflows/router-image.yml that builds router/ and pushes to GHCR on main and v* tags (ADR-0225). The workflow uses only GITHUB_TOKEN with contents: read and packages: write, pins actions/checkout to a full commit SHA, has no pull_request trigger, builds only the existing Dockerfile/container lock, and publishes only linux/amd64. Review findings fixed: (1) the publish job is guarded with if github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') so manual workflow_dispatch from a feature branch cannot publish; a RegistryWorkflowTests case covers the guard. (2) ensure_loaded and ensure_standby now return False without sending a release or hold order when the admission deadline has already passed, with rejected-case coverage in test/selftest_openai_node_release.py. The compose change only moves host port mappings; the router still listens on 11434/11435 inside the container. No change to authentication, control/API authorization, agent enrollment, cloud egress, memory/session stores, signing or update paths. The snapshot also contains the earlier branch commits (ADRs 0221-0223 and the agent/router standby code and tests); they were authored earlier and are not re-reviewed here beyond confirming this change does not touch them.",
  "reviewed_paths": [
   ".github/workflows/router-image.yml",
   "AGENTS.md",
@@ -52,7 +52,12 @@
   {
    "command": "python test/selftest_container_image.py RegistryWorkflowTests ComposeTests",
    "result": "passed",
-   "evidence": "9 tests: workflow triggers/permissions/pinning/tags and compose host ports 21434/21435."
+   "evidence": "10 tests: workflow triggers/guard/permissions/pinning/tags and compose host ports 21434/21435."
+  },
+  {
+   "command": "docker run ... skirnir-router:0.80.3 python -u test/selftest_openai_node_release.py",
+   "result": "passed",
+   "evidence": "ALLE OK, including expired deadline -> no release order and expired deadline -> no hold order."
   },
   {
    "command": "python test/check_pinned_references.py && python test/selftest_pinned_references.py",
@@ -70,9 +75,9 @@
    "evidence": "0 findings over the staged diff; manual privacy review also performed."
   },
   {
-   "command": "ruff check .",
+   "command": "ruff check . && python test/check_control_flow.py",
    "result": "passed",
-   "evidence": "All checks passed."
+   "evidence": "All checks passed; control flow 0 findings."
   },
   {
    "command": "docker build -t skirnir-router:0.80.3 router/",
@@ -82,7 +87,7 @@
  ],
  "limitations": [
   "The security review is change-bound and AI-executed in automation, not an independent auditor verdict.",
-  "The router-image workflow was validated statically (YAML parsing, pinned-action and trigger assertions); it has not run on GitHub Actions here (gh CLI is unavailable).",
+  "The router-image workflow was validated statically (YAML parsing, pinned-action, trigger and ref-guard assertions); it has not run on GitHub Actions for the tag path here.",
   "The earlier branch commits (ADRs 0221-0223 and their router/agent code) were not re-reviewed here; they retain their earlier review history.",
   "Deployment validation used this host's local Docker Desktop; GitHub Actions runner permissions for packages: write are assumed enabled for the fork."
  ]

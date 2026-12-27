@@ -118,6 +118,9 @@ async def ensure_loaded(node, model, timeout_s=START_WAIT_S, deadline=None):
         return True
     if deadline is None:
         deadline = time.time() + timeout_s
+    if time.time() >= deadline:
+        log.info("node %s: no release for %s - the request's deadline has passed", node.name, model)
+        return False
     if node.loads_single_models:
         return await llama_server.load_and_wait(node, model, max(0.0, deadline - time.time()))
     if node.upstream_state != STARTING and not await order(node, "release", "request"):
@@ -159,9 +162,15 @@ async def ensure_standby(node, model, timeout_s=START_WAIT_S, deadline=None):
     # unknown to the agent and no request could release it again.
     if deadline is None:
         deadline = time.time() + timeout_s
+    if time.time() >= deadline:
+        log.info("node %s: no hold for %s - the request's deadline has passed", node.name, model)
+        return False
     if not await wait_until_holdable(node, deadline):
         log.info("node %s: server %s - no hold for %s", node.name,
                  "still starting" if hold_waits_for(node) == STARTING else f"answering {node.server_inflight()} request(s)", model)
+        return False
+    if time.time() >= deadline:
+        log.info("node %s: no hold for %s - the request's deadline passed while waiting", node.name, model)
         return False
     if not await order(node, "hold", f"request {model}"):
         return False
