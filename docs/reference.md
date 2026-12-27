@@ -279,9 +279,12 @@ no release meanwhile.
 The standby's memory does not count as RAM in use (agent 0.46.2, router 0.80.4, ADR-0226): the standby stops before the
 server starts, so the working set of its process tree is free for the start. Counting it kept the server held while the
 standby served - on a 64 GiB node the standby's runner held about 24 GiB, the server needs 15.1 GiB, 13.2 GiB were
-reported available, and every release stayed refused for over two hours until the agent restarted. After the standby has
-stopped the agent reads the RAM once more and starts the server only if the measured figure has room now; otherwise the
-standby serves again and the block stands with the measured numbers. The agent reports
+reported available, and every release stayed refused for over two hours until the agent restarted. The decision rests
+on the RAM measured after the standby has stopped, not on a prediction of what its stop frees: reading the standby's
+process tree live gave 0.1 GiB while it held 24 GiB (right after its start, its runner not yet in the child's job) and
+refused a release that fitted. A stop that was measured is remembered, so a release that will be refused anyway is
+refused without stopping the standby; otherwise the standby is stopped once and the measured RAM decides. If it has no
+room, the standby serves again and the block stands with the measured numbers. The agent reports
 `upstream_ram_check` once the check is configured (`max_ram_percent` not 0); the router then leaves the release to the
 agent's verdict and its own memory pressure no longer blocks a release (that figure counts the standby's pages too).
 

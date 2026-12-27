@@ -78,7 +78,8 @@ type FallbackCfg struct {
 	// MaxRAMPercent (agent 0.26.0): the agent starts the held upstream only if the RAM in use plus the upstream's measured
 	// need stays at or below this share of the RAM; otherwise it stays held and reports upstream_blocked. Default 90,
 	// 0 = no check. Trigger 2026-10-24: Strata started at 98 % RAM, a bluescreen followed seconds later. Since agent 0.46.2
-	// the standby's working set does not count as in use: the standby stops before the server starts (ADR-0226).
+	// the standby's working set does not count as in use: the standby stops before the server starts and the RAM measured
+	// after that stop decides (ADR-0226).
 	MaxRAMPercent *int `yaml:"max_ram_percent"`
 }
 

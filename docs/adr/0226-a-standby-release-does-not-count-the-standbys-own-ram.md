@@ -46,13 +46,22 @@ Chosen option: "Fix the agent's check and let the router leave a release to it" 
 measurement (the process tree of the standby and of the server) and the router only a coarse figure that includes
 the standby's pages. Both gates read the same fact, so the one that knows the numbers decides.
 
-* Agent 0.46.2: `ramBlock` subtracts the working set of the standby's process tree (`Supervisor.childMemory`) while the
-  standby runs, because `stopFallback` stops it before `sup.Release` starts the server. The `upstream_blocked` figures
-  reported to the router keep the measured available RAM; only the decision uses the room the stop frees. The subtraction
-  is a prediction: after the standby has stopped the agent reads the RAM once more without it and starts the server only
-  if the measured figure has room (a standby that did not end in time, or pages the driver did not return, keep the
-  server held and the standby serving again). The agent sends the fact `upstream_ram_check` when the check is configured
-  (`max_ram_percent` not 0).
+* Agent 0.46.2: the release is judged on the RAM measured after the standby's stop, never on a prediction of what its
+  stop gives back. A first version subtracted the working set of the standby's process tree (`Supervisor.childMemory`)
+  before stopping it; a node showed that this reading is not sound: the refusal logged "needs 15.1 GiB, 6.5 of 63.6 GiB
+  available (ollama-xtx stops first and frees 24.2 GiB)" (arithmetically impossible: with 24.2 GiB it fits, and the code
+  allows exactly those numbers), so the reading inside the check had been 0.1 GiB - the standby's runner was still
+  attaching to the child's job, and a partial tree reads as a few hundred MiB. The same order repeated six times in
+  three minutes; between two refusals the sampler cleared the block because its own reading saw the 24 GiB.
+  Therefore: the check before stopping the standby may only refuse on what a previous stop of it *measured* as freed
+  (`fbFreed`, which is 0 while nothing was measured yet); once measured, it avoids stopping the standby for a release
+  that would be refused anyway. After the standby has stopped the agent reads the RAM once more (file cache included -
+  the runner maps its model as a file, and those pages are available again) and starts the server only if the measured
+  figure has room. A refusal after the stop restarts the standby, so the node keeps serving.
+  Clearing a block again (`sample`) credits the larger of that measured stop and the most the standby was seen to
+  hold; that credit is a guess on purpose: if it is too high the release stops the standby once, measures, refuses and
+  starts it again - it never refuses a release that fits.
+  The agent sends the fact `upstream_ram_check` when the check is configured (`max_ram_percent` not 0).
 * Router 0.80.4: `registry.node_spec_from_entry` passes the fact to `Node.upstream_ram_check`; `scheduler.assess`
   appends its own `memory_pressure` for a release only without that fact. The agent's `upstream_blocked` still yields
   `memory_pressure` with `agent: true` and its numbers. Cold loads, prewarm and the standby switch keep the gate.
@@ -65,14 +74,19 @@ the standby's pages. Both gates read the same fact, so the one that knows the nu
 * Good: older agents and older routers keep working and behave as before (the fact is optional).
 * Bad: on a node with the fact, the router no longer independently guards a release against RAM pressure; it relies on
   the agent's check (which is the measured one).
+* Bad: before a standby's stop has been measured on this agent start, a release that does not fit costs one stop and
+  restart of the standby (a few seconds during which the node serves nothing).
 * Neutral: `modes.memory_pressure` still governs cold loads, prewarm, the standby switch and the busy heuristic of a
   light game, where the standby's memory is not freed before the load.
 
 ### Confirmation
 
-`agent/upstream_start_held_test.go`: `TestReleaseRAMCheckExcludesStandby` (released with the standby's room; still
-refused with only 2 GiB of standby; without a running standby the measured figure decides) and `TestFactUpstreamRAMCheck`
-(the fact only with a configured check). `test/selftest_server_while_standby.py` (a node with the fact is a release
-candidate under memory pressure, the agent's block still refuses, an agent without the fact keeps the gate) and
+`agent/upstream_start_held_test.go`: `TestReleaseRAMCheckExcludesStandby` (released on the measured RAM after the
+standby's stop; the live node's numbers - 6.5 GiB available, a tree reading of 0.1 GiB and a stop that frees 24 GiB -
+release; 2 GiB of standby still refuses after the stop and serves again; a stop that frees nothing refuses and restores
+the standby; without a running standby the measured figure decides), `TestBlockClearedByMeasuredStandbyCredit` (a block
+is cleared by a measured credit, not by a partial tree reading) and `TestFactUpstreamRAMCheck` (the fact only with a
+configured check). `test/selftest_server_while_standby.py` (a node with the fact is a release candidate under memory
+pressure, the agent's block still refuses, an agent without the fact keeps the gate) and
 `test/selftest_openai_node_standby.py` (the fact reaches the node spec). `test/selftest_upstream_blocked.py` and
 `test/selftest_node_assessment.py` stay green.

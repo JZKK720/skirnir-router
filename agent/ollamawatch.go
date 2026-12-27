@@ -50,7 +50,7 @@ const modelLoadLlamaServer = upstreamLlamaServer
 
 // UpstreamBlocked: why the agent does not start the held upstream. Reason "memory": the RAM in use plus the upstream's
 // remembered need would exceed limit_percent of the RAM. The standby's own working set is not counted as in use: it stops
-// before the server starts (agent 0.46.2, ADR-0226).
+// before the server starts and the RAM measured after that stop decides (agent 0.46.2, ADR-0226).
 type UpstreamBlocked struct {
 	Reason          string  `json:"reason"`
 	RAMAvailableGiB float64 `json:"ram_available_gib"`

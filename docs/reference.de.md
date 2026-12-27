@@ -281,8 +281,12 @@ Der Speicher des Standbys zählt dabei nicht als belegter RAM (Agent 0.46.2, Rou
 vor dem Start des Servers, sein Arbeitsspeicher ist für den Start also frei. Zählte man ihn mit, blieb der Server
 angehalten, solange der Standby bediente - auf einem Knoten mit 64 GiB hielt der Runner des Standbys etwa 24 GiB, der
 Server braucht 15,1 GiB, 13,2 GiB waren als verfügbar gemeldet, und jede Freigabe blieb über zwei Stunden verweigert, bis
-der Agent neu startete. Nach dem Ende des Standbys liest der Agent den RAM noch einmal und startet den Server nur, wenn
-die gemessene Zahl jetzt Platz zeigt; sonst bedient der Standby wieder, und der Block steht mit den gemessenen Zahlen. Der
+der Agent neu startete. Die Entscheidung stützt sich auf den RAM, der nach dem Ende des Standbys gemessen wird, nicht auf
+eine Vorhersage dessen, was sein Ende freigibt: Ein lebender Blick auf seinen Prozessbaum ergab 0,1 GiB, während er 24 GiB
+hielt (kurz nach seinem Start, sein Runner noch nicht im Job des Kindes), und verweigerte eine Freigabe, die passte. Ein
+gemessenes Ende wird gemerkt, sodass eine Freigabe, die ohnehin verweigert würde, ohne Anhalten des Standbys verweigert
+wird; sonst wird der Standby einmal angehalten und der gemessene RAM entscheidet. Zeigt er keinen Platz, bedient der
+Standby wieder, und der Block steht mit den gemessenen Zahlen. Der
 Agent meldet `upstream_ram_check`, sobald die Prüfung eingerichtet ist (`max_ram_percent` nicht 0); der Router überlässt
 die Freigabe dann dem Urteil des Agenten, und sein eigener Speicherdruck blockiert keine Freigabe mehr (auch diese Zahl
 enthält die Seiten des Standbys).
