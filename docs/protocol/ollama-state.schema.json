@@ -36,7 +36,7 @@
       "type": "object",
       "description": "The agent did not start the held upstream on a release order and keeps it held. Cleared (absent) once the reason is gone.",
       "properties": {
-        "reason": {"type": "string", "description": "Fixed reason code; memory: RAM in use plus the upstream's need would exceed limit_percent."},
+        "reason": {"type": "string", "description": "Fixed reason code; memory: RAM in use plus the upstream's need would exceed limit_percent. The standby's own working set does not count as in use (it stops before the server starts; agent 0.46.2, ADR-0226)."},
         "ram_available_gib": {"type": "number", "description": "Available RAM in GiB."},
         "ram_total_gib": {"type": "number", "description": "Total RAM in GiB."},
         "need_gib": {"type": "number", "description": "Remembered RAM need of the upstream in GiB."},

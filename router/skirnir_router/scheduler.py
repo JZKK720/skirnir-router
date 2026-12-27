@@ -410,7 +410,11 @@ def assess(n, t, ctx, now):
         running = n.jobs_running()
         if running:   # the release would stop the standby under a measurement or benchmark of its models
             return NODE_MEASURING, {"running": running}
-        if n.mem_pressure:
+        if n.mem_pressure and not n.upstream_ram_check:
+            # Router 0.80.4 (ADR-0226): an agent that checks the RAM itself (fact upstream_ram_check) decides a release.
+            # The router's own figure (available RAM below min_free_gib) counts the standby's pages, which stop before
+            # the server starts, so it refused releases the agent would allow (or blocked those the agent refuses with
+            # its better numbers). Only agents without that check keep the router's gate.
             return MEMORY_PRESSURE, _memory_facts(n)
         b = n.upstream_blocked
         if b:   # 0.17.0: the agent judges the RAM itself and keeps the server held (no 180-s wait for nothing)

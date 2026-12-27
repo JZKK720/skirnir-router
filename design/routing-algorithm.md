@@ -218,9 +218,11 @@ assess(node, tier, ctx, now):
                                               -> model_failing (breaker: its state)
     release of the held server (standby serves, the server's model is asked for):
         measurement or benchmark on the node  -> node_measuring (running: the models)
-        memory pressure                       -> memory_pressure (node RAM figures)
+        memory pressure, no upstream_ram_check -> memory_pressure (node RAM figures)
         agent keeps the server held for RAM   -> memory_pressure (agent's figures, agent: true)
         else                                  -> ok, no budget (the server sizes itself to the card)
+        (an agent with the fact upstream_ram_check, ADR-0226, decides a release by RAM itself: the router's memory
+        pressure counts the standby's pages, which stop before the server starts, and no longer blocks it)
     switch to the standby (server answers, the standby's store has the model):
         memory pressure                       -> memory_pressure
         else fit against standby_budget_gib(node.state) (card on a GPU node, main memory without one)

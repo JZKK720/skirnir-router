@@ -45,6 +45,10 @@ type Facts struct {
 	// UpstreamFallback (0.23.0): while the upstream is held, a standby Ollama serves in its place (tunnel.upstream_fallback);
 	// the OLLAMA frame then says serving "ollama".
 	UpstreamFallback bool `json:"upstream_fallback,omitempty"`
+	// UpstreamRAMCheck (0.46.2, ADR-0226): the agent checks the RAM before it starts the held upstream (a release) and
+	// reports upstream_blocked while it does not fit (tunnel.upstream_fallback.max_ram_percent not 0). The router then
+	// leaves the release to the agent's verdict and does not apply its own memory pressure to it.
+	UpstreamRAMCheck bool `json:"upstream_ram_check,omitempty"`
 	// GPUPresent (0.36.0, ADR-0102): whether the agent found a GPU (gpu.probe). Always sent; a router that does not see
 	// it (older agent) assumes a GPU, as every agent before 0.36.0 had one.
 	GPUPresent bool `json:"gpu_present"`

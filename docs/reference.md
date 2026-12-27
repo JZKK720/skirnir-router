@@ -276,6 +276,15 @@ OLLAMA frame carries `upstream_blocked` (reason `memory`, available, total, need
 router then offers no release candidate and answers `memory_pressure` with these numbers; prewarm and the window send
 no release meanwhile.
 
+The standby's memory does not count as RAM in use (agent 0.46.2, router 0.80.4, ADR-0226): the standby stops before the
+server starts, so the working set of its process tree is free for the start. Counting it kept the server held while the
+standby served - on a 64 GiB node the standby's runner held about 24 GiB, the server needs 15.1 GiB, 13.2 GiB were
+reported available, and every release stayed refused for over two hours until the agent restarted. After the standby has
+stopped the agent reads the RAM once more and starts the server only if the measured figure has room now; otherwise the
+standby serves again and the block stands with the measured numbers. The agent reports
+`upstream_ram_check` once the check is configured (`max_ram_percent` not 0); the router then leaves the release to the
+agent's verdict and its own memory pressure no longer blocks a release (that figure counts the standby's pages too).
+
 **What the RAM need is** (agent 0.35.1, ADR-0092): the larger of two measures, plus 10 %. One is the peak private
 working set of the server's process tree (its private pages in RAM, including memory it locked for the GPU), sampled
 every 30 s while it runs and once more before a hold (Windows only, where the agent lists the tree). File pages the

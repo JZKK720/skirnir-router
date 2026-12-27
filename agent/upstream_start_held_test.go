@@ -157,6 +157,102 @@ func TestReleaseRAMCheck(t *testing.T) {
 	}
 }
 
+// ADR-0226: the standby Ollama stops before the upstream starts and gives its RAM back, so the check must not count the
+// standby's own memory as RAM in use. Counting it kept the server held while the standby served: a deadlock (need
+// 15.1 GiB, 13.2 of 63.6 GiB available, the standby's runner held ~24 GiB; a release stayed refused for over two hours).
+func TestReleaseRAMCheckExcludesStandby(t *testing.T) {
+	noSettle(t)
+	need := uint64(15462) << 20 // 15.1 GiB, a measured need of a large MoE server
+	// setup models the node: while the standby runs, its working set is part of the measured available RAM's counterpart,
+	// and its stop frees exactly that; frees=false models a standby whose stop freed nothing.
+	setup := func(avail, standbyGiB float64, frees bool) (*Supervisor, *upstreamSwitch, *OllamaWatcher, *upstreamHold) {
+		sup, sw, w, u := heldSetup(t, "http://127.0.0.1:11437")
+		u.remember(t.TempDir())
+		u.memo = upstreamMemo{Tags: []json.RawMessage{json.RawMessage(`{"name":"big-moe"}`)}, NeedBytes: need}
+		u.mem = func() (MemFact, bool) {
+			a := avail
+			if frees && !u.fbRunning { // the standby stopped: its pages are available now
+				a += standbyGiB
+			}
+			return MemFact{RAMAvailableGiB: a, RAMTotalGiB: 63.6}, true
+		}
+		u.standbyMem = func() (procMem, bool) {
+			return procMem{Private: 8 * giB, Resident: uint64(standbyGiB * float64(giB))}, true
+		}
+		u.apply(true, time.Now())
+		if !u.held || !u.fbRunning {
+			t.Fatalf("setup: held with the standby (held=%v standby=%v)", u.held, u.fbRunning)
+		}
+		return sup, sw, w, u
+	}
+
+	// 13.2 GiB available, the standby holds 24 GiB it gives back when it stops: 37.2 available, in use 26.4 + 15.1 = 41.5 <= 57.2
+	sup, sw, w, u := setup(13.2, 24, true)
+	if b := u.ramBlock(); b != nil {
+		t.Fatalf("the standby's memory is not in use for the start: %+v", b)
+	}
+	u.apply(false, time.Now())
+	if st, _ := w.Snapshot(); u.held || sup.isHeld("strata") || u.fbRunning || st.UpstreamState == upstreamHeld {
+		t.Fatalf("released with the standby's room: upstream started, standby stopped: held=%v standby=%v %+v", u.held, u.fbRunning, st)
+	}
+	if target, done := sw.acquire("http://127.0.0.1:8080"); target != "http://127.0.0.1:8080" {
+		t.Fatalf("after the release the upstream serves, got %s", target)
+	} else {
+		done()
+	}
+
+	// The standby's 2 GiB do not make room: refused with the measured available RAM and the need
+	sup, _, w, u = setup(13.2, 2, true)
+	b := u.ramBlock()
+	if b == nil || b.Reason != blockedMemory || b.RAMAvailableGiB != 13.2 || b.NeedGiB != 15.1 || b.LimitPercent != 90 {
+		t.Fatalf("still too little RAM: refused with the measured available RAM: %+v", b)
+	}
+	u.apply(false, time.Now())
+	if !u.held || !sup.isHeld("strata") || !u.fbRunning {
+		t.Fatal("refused release: upstream held, standby keeps serving")
+	}
+	if st, _ := w.Snapshot(); st.UpstreamBlocked == nil || st.UpstreamBlocked.RAMAvailableGiB != 13.2 {
+		t.Fatalf("reason reported: %+v", st.UpstreamBlocked)
+	}
+
+	// Without a running standby nothing is subtracted: the measured available RAM decides
+	_, _, _, u = setup(13.2, 0, false)
+	u.fbRunning = false
+	if b := u.ramBlock(); b == nil || b.RAMAvailableGiB != 13.2 {
+		t.Fatalf("no standby: the measured available RAM decides: %+v", b)
+	}
+
+	// The standby claimed 24 GiB but its stop freed nothing: the check after the stop refuses the start on the measured
+	// RAM - the two never stack on a standby that did not end in time. The server stays held and the standby serves
+	// again, so the node is not left without a service.
+	sup, _, w, u = setup(13.2, 24, false)
+	u.apply(false, time.Now())
+	if st, _ := w.Snapshot(); !u.held || !sup.isHeld("strata") || !u.fbRunning || st.UpstreamState != upstreamHeld {
+		t.Fatalf("stop freed nothing: refused after the stop, held with the standby again: held=%v standby=%v %+v", u.held, u.fbRunning, st)
+	}
+	if b := u.blocked; b == nil || b.Reason != blockedMemory || b.RAMAvailableGiB != 13.2 {
+		t.Fatalf("reason reported after the stop with the measured numbers: %+v", b)
+	}
+}
+
+// ADR-0226: the router learns from the fact upstream_ram_check that the agent judges a release itself (max_ram_percent
+// configured). Without the fact the router keeps its own memory pressure gate for a release.
+func TestFactUpstreamRAMCheck(t *testing.T) {
+	sup, sw, w, u := heldSetup(t, "http://127.0.0.1:11437")
+	if !u.ramCheckEnabled() {
+		t.Fatalf("setup: max_ram_percent %d configured - the RAM check is on, the fact belongs in the hello", u.maxRAMPct)
+	}
+	noCheck := 0
+	fbCfg := &FallbackCfg{Child: "ollama", Upstream: "http://127.0.0.1:11437", MaxRAMPercent: &noCheck}
+	if newUpstreamHold(sup, "strata", fbCfg, sw, w, quietLogger()).ramCheckEnabled() {
+		t.Fatal("max_ram_percent 0 = no RAM check: no fact, the router keeps its own gate")
+	}
+	withoutStandby := newUpstreamHold(sup, "strata", nil, nil, w, quietLogger())
+	if withoutStandby.ramCheckEnabled() {
+		t.Fatal("no standby, no RAM check: no fact")
+	}
+}
+
 // noSettle: the hold reads the released RAM a second time after releaseSettle; the tests' RAM is a function, no need to wait.
 func noSettle(t *testing.T) {
 	old := releaseSettle

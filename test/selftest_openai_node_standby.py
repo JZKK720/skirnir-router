@@ -84,6 +84,11 @@ async def main():
     n = nodes.Node("strata-box", {**spec, "vram_total_gib": 32})
     n.tunnel = FakeTunnel()
     check("node knows its standby", n.upstream_fallback and n.openai_upstream)
+    checked = registry.node_spec_from_entry({"name": "x", "facts": {**facts, "upstream_ram_check": True}, "policy": {}})
+    check("agent fact upstream_ram_check -> node spec (ADR-0226)", checked.get("upstream_ram_check") is True, str(checked))
+    without = registry.node_spec_from_entry({"name": "x", "facts": facts, "policy": {}})
+    check("without the fact the node keeps the router's memory gate", not without.get("upstream_ram_check"))
+    check("node adopts the fact", nodes.Node("x", {**spec, "upstream_ram_check": True}).upstream_ram_check)
 
     # --- server running: OpenAI node as before ---
     push(n, [SERVER_TAG], [{"name": BIG, "digest": f"openai:{BIG}", "size_vram": 0}])

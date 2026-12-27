@@ -286,6 +286,9 @@ class Node(Breaker):
         self.upstream_releasable = spec.get("upstream_releasable") is True
         # ... and runs a standby Ollama while it is held (agent fact upstream_fallback, agent >= 0.23.0)
         self.upstream_fallback = spec.get("upstream_fallback") is True
+        # Agent >= 0.46.2 (ADR-0226): the agent checks the RAM before a release itself (max_ram_percent) and reports
+        # upstream_blocked; the router's own memory pressure then decides no release (its RAM figure includes the standby)
+        self.upstream_ram_check = spec.get("upstream_ram_check") is True
         # Agent >= 0.45.0 (ADR-0209): the key exchange group its tunnel negotiated (X25519MLKEM768, X25519, ...); None =
         # the agent cannot tell. A group without ML-KEM is the posture finding tunnel_key_exchange_classical.
         self.tunnel_key_exchange = spec.get("tunnel_key_exchange")
@@ -625,6 +628,7 @@ class Node(Breaker):
         self.openai_upstream = spec.get("upstream_api") == "openai"   # agent may switch between Ollama and an OpenAI server
         self.upstream_releasable = spec.get("upstream_releasable") is True
         self.upstream_fallback = spec.get("upstream_fallback") is True
+        self.upstream_ram_check = spec.get("upstream_ram_check") is True   # agent >= 0.46.2 (ADR-0226)
         self.tunnel_key_exchange = spec.get("tunnel_key_exchange")   # agent >= 0.45.0 (ADR-0209), None = unknown
         if spec.get("foreign_vram_baseline_gib") is not None:
             self.foreign_baseline_gib = float(spec["foreign_vram_baseline_gib"])

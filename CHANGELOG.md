@@ -1,5 +1,27 @@
 # Changelog
 
+## Router 0.80.4 and agent 0.46.2: a standby release does not count the standby's own RAM (unreleased)
+
+- **The agent no longer counts the standby Ollama's memory as RAM in use before a release** (ADR-0226, proposed; refines
+  ADR-0037 and ADR-0108). On a 64 GiB node the standby's runner held about 24 GiB of working set while it served, the
+  held server needed 15.1 GiB and 13.2 GiB were reported available: every release was refused under `max_ram_percent`
+  90 % for over two hours, until the agent restarted. The standby is stopped before the server starts, so its working
+  set is free for the start; `ramBlock` (`agent/upstream_hold.go`) subtracts the working set of the standby's process
+  tree while it runs. `upstream_blocked` keeps the measured available RAM as its figure; only the decision uses the room
+  the stop frees. Because that is a prediction, the agent reads the RAM once more after the standby stopped and starts
+  the server only if the measured figure has room; otherwise the standby serves again and the block stands.
+- **The router leaves a release to the agent's verdict once the agent checks the RAM itself** (new agent fact
+  `upstream_ram_check`, agent 0.46.2; router 0.80.4). The router's own `modes.memory_pressure` counts the standby's
+  pages too (39 on/off changes in one day on that node, next to ~8 GiB free) and blocked releases before it read the
+  agent's block. With the fact, `scheduler.assess` no longer applies its memory pressure to a release; the agent's
+  `upstream_blocked` still refuses with its numbers (`agent: true`). Cold loads, prewarm and the standby switch keep the
+  gate, as do agents without the fact. No breaking change, no new configuration key: `modes.memory_pressure` and
+  `tunnel.upstream_fallback.max_ram_percent` keep their meaning.
+- Protocol: `facts.upstream_ram_check` (schema, `docs/protocol.md` EN/DE), `ollama-state` reason `memory` wording. New
+  Go tests `TestReleaseRAMCheckExcludesStandby`, `TestFactUpstreamRAMCheck`; new checks in
+  `test/selftest_server_while_standby.py` and `test/selftest_openai_node_standby.py`. Docs: reference (EN/DE),
+  `design/routing-algorithm.md`.
+
 ## Router image is published to GHCR (unreleased; router and agent unchanged)
 
 - `.github/workflows/router-image.yml` now builds the router image from `origin/main` pushes and `v*` tags and pushes it
@@ -204,6 +226,7 @@ version numbers; this table maps them. Details and the German summary are in eac
 
 | Tag | Date | Router | Agent | What changed |
 |---|---|---|---|---|
+| v0.86.4 (unreleased) | 2026-12-27 | 0.80.4 | 0.46.2 | **Router 0.80.4 and agent 0.46.2: a standby release does not count the standby's own RAM (ADR-0226, proposed; refines ADR-0037 and ADR-0108).** No breaking change and no new configuration key. On a 64 GiB node the standby's runner held about 24 GiB of working set while it served, the held server needed 15.1 GiB and 13.2 GiB were available: the agent refused every release for over two hours. The standby stops before the server starts, so `ramBlock` now subtracts the standby's working set and re-reads the RAM after the stop before it starts the server; the new fact `upstream_ram_check` tells the router that the agent checks the RAM itself, and `scheduler.assess` then no longer applies the router's own `memory_pressure` (which counts the standby's pages too, 39 on/off changes in a day) to a release. The agent's `upstream_blocked` still refuses with its numbers; cold loads, prewarm, the standby switch and agents without the fact keep the router's gate. Protocol: `facts.upstream_ram_check`. Tests: `TestReleaseRAMCheckExcludesStandby`, `TestFactUpstreamRAMCheck`, new checks in `test/selftest_server_while_standby.py` and `test/selftest_openai_node_standby.py`. Build the agent with `agent/build.sh 0.46.2`. |
 | v0.86.3 (unreleased) | 2026-12-27 | 0.80.3 | 0.46.1 | **Router 0.80.3: the container publishes on host ports 21434/21435 and leaves Ollama's 11434/11435 free (ADR-0224, proposed).** No breaking change for host installs and no new configuration key. `router/compose.yaml` maps `21434:11434` and `21435:11435`; inside the container the listeners stay 11434/11435. Clients and agents using the container router reach the API on 21434 and the control port on 21435. New check in `test/selftest_container_image.py`; container docs (EN/DE) updated. Agent unchanged. |
 | v0.86.2 (unreleased) | 2026-12-26 | 0.80.2 | 0.46.1 | **Router 0.80.2: a release or standby wait follows the request's admission deadline instead of a fixed 180 s (ADR-0223, proposed; follows ADR-0221).** No breaking change and no new configuration key. After the agent's standby drain stopped having a deadline (ADR-0221), a request for the held server's model that arrived during a long standby answer still gave up after `START_WAIT_S` (180 s), although its own admission budget was open. `_route_inner` now passes `_Acquire.deadline_at` through `proxy.dispatch` and the relay into `openai_node.ensure_loaded` and `ensure_standby` as an optional `deadline`; both use it instead of `timeout_s` when given, and direct callers without one keep the old fixed wait. New checks in `test/selftest_openai_node_release.py` and `test/selftest_switch_waits_for_gap.py`. Agent unchanged. |
 | v0.86.1 (unreleased) | 2026-12-26 | 0.80.1 | 0.46.1 | **Router 0.80.1 and agent 0.46.1: standby releases wait for running answers without a fixed two-minute cap, and nodes without a GPU budget standby switches by main memory (ADR-0221, ADR-0222, proposed; refines ADR-0033, ADR-0036, ADR-0102, ADR-0108).** No breaking change and no new configuration key. `fallbackDrain` is 0 (no deadline), so a release waits until accepted standby answers finish, then stops the standby and starts the server; positive waits still expire. `Node.standby_budget_gib()` on a node with `gpu_present: false` uses `empty_room_gib(self, state)`, the reported main memory minus the larger reserve, instead of the zero card. New Go tests in `agent/upstream_hold_drain_test.go`; updated Python checks in `test/selftest_cpu_node.py` and `test/selftest_node_assessment.py`. |

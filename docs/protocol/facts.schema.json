@@ -108,6 +108,11 @@
       "description": "true (with upstream_release): while the upstream is held, a standby Ollama serves in its place and the OLLAMA frame says serving ollama.",
       "x-since-agent": "0.23.0"
     },
+    "upstream_ram_check": {
+      "type": "boolean",
+      "description": "true (with upstream_fallback): the agent checks the RAM before every release of the held upstream (tunnel.upstream_fallback.max_ram_percent not 0, ADR-0226) and reports upstream_blocked while the start would exceed the limit. The router then leaves that decision to the agent: its own memory pressure (modes.memory_pressure) no longer blocks a release; the agent's block does.",
+      "x-since-agent": "0.46.2"
+    },
     "tunnel_key_exchange": {
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$",
@@ -162,7 +167,8 @@
       "agent_version": "0.35.2",
       "upstream_api": "openai",
       "upstream_release": true,
-      "upstream_fallback": true
+      "upstream_fallback": true,
+      "upstream_ram_check": true
     }
   ]
 }
