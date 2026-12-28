@@ -277,6 +277,26 @@ der Agent lernt beides. Vor jedem Start prüft der Agent, dass belegter RAM plus
 gesamt, Bedarf, Grenze), bis wieder Platz ist. Der Router bietet dann keinen Freigabe-Kandidaten an und antwortet mit
 `memory_pressure` samt diesen Zahlen; Vorladen und Fenster senden so lange keine Freigabe.
 
+Der Speicher des Standbys zählt dabei nicht als belegter RAM (Agent 0.46.2, Router 0.80.4, ADR-0226): Der Standby endet
+vor dem Start des Servers, sein Arbeitsspeicher ist für den Start also frei. Zählte man ihn mit, blieb der Server
+angehalten, solange der Standby bediente - auf einem Knoten mit 64 GiB hielt der Runner des Standbys etwa 24 GiB, der
+Server braucht 15,1 GiB, 13,2 GiB waren als verfügbar gemeldet, und jede Freigabe blieb über zwei Stunden verweigert, bis
+der Agent neu startete. Die Entscheidung stützt sich auf den RAM, der nach dem Ende des Standbys gemessen wird, nicht auf
+eine Vorhersage dessen, was sein Ende freigibt: Ein lebender Blick auf seinen Prozessbaum ergab 0,1 GiB, während er 24 GiB
+hielt (kurz nach seinem Start, sein Runner noch nicht im Job des Kindes), und verweigerte eine Freigabe, die passte. Ein
+gemessenes Ende wird gemerkt, sodass eine Freigabe, die ohnehin verweigert würde, ohne Anhalten des Standbys verweigert
+wird; sonst wird der Standby einmal angehalten und der gemessene RAM entscheidet. Zeigt er keinen Platz, bedient der
+Standby wieder, und der Block steht mit den gemessenen Zahlen. Der
+Agent meldet `upstream_ram_check`, sobald die Prüfung eingerichtet ist (`max_ram_percent` nicht 0); der Router überlässt
+die Freigabe dann dem Urteil des Agenten, und sein eigener Speicherdruck blockiert keine Freigabe mehr (auch diese Zahl
+enthält die Seiten des Standbys).
+
+Dasselbe gilt für die beiden anderen Aktionen, die zuerst den Speicherhalter anhalten (Router 0.80.5, ADR-0227): Ein
+**Wechsel auf das Standby** auf einem Knoten, dessen Agent den RAM selbst prüft, wird vom Speicherdruck des Routers
+nicht verweigert; das Modell muss weiterhin auf den leeren Knoten passen (`standby_budget_gib`). Ein **Vorladen
+(Freigabe)** des angehaltenen Servers wird bei Speicherdruck ebenfalls nicht übersprungen. Ein Kaltladen, der
+Ollama-Prewarm-Plan und Agenten ohne den Fakt behalten die Sperre.
+
 **Was der RAM-Bedarf ist** (Agent 0.35.1, ADR-0092): der größere von zwei Messwerten, plus 10 %. Der eine ist das
 höchste private Working Set des Prozessbaums des Servers (seine privaten Seiten im RAM, einschließlich des für die GPU
 festgehaltenen Speichers), alle 30 s während er läuft und noch einmal vor dem Anhalten gemessen (nur unter Windows, wo

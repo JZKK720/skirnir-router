@@ -88,6 +88,10 @@ and an absent field claims nothing.
 `update_signatures` (agent 0.46.0, ADR-0213) lists the signatures the agent requires on an agent-update manifest:
 `["ed25519"]`, or `["ed25519", "mldsa65"]` when its configuration asks for the hybrid signature. The router sends such
 a node no `update` order whose manifest lacks `signature_mldsa65`; absent (updates off, older agents) means Ed25519 only.
+`upstream_ram_check` (agent 0.46.2, ADR-0226, with `upstream_fallback`) says that the agent checks the RAM before every
+release of the held upstream (`max_ram_percent`) and reports `upstream_blocked` while the start would exceed the limit.
+The router then leaves a release to that verdict: its own memory pressure no longer blocks a release, the agent's block
+does. Absent: the router keeps its memory pressure gate for a release.
 
 ## Frames
 

@@ -244,6 +244,8 @@ def node_spec_from_entry(e):
             spec["upstream_releasable"] = True
             if facts.get("upstream_fallback") is True:   # ... with a standby Ollama while it is held (agent >= 0.23.0)
                 spec["upstream_fallback"] = True
+                if facts.get("upstream_ram_check") is True:   # ... and judges a release by RAM itself (agent >= 0.46.2, ADR-0226)
+                    spec["upstream_ram_check"] = True
     # Agent >= 0.45.0 (ADR-0209): the key exchange its tunnel negotiated; None = the agent cannot tell (or an implausible name)
     spec["tunnel_key_exchange"] = tls_policy.reported_group(facts.get("tunnel_key_exchange"))
     return spec

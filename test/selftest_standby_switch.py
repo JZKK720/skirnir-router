@@ -110,6 +110,17 @@ _, cands = scheduler.candidates_for(TIER, None, time.time())
 check("model larger than the card: no candidate", n not in cands)
 state.CFG.models[OLLAMA_MODEL]["weights_gib"] = 17.0
 
+# 3b) ADR-0227: under the router's memory pressure the switch stays a candidate for a node whose agent checks the RAM
+#     itself (upstream_ram_check): the hold stops the server first, and the fit is measured against the empty node.
+n.mem_pressure, n.memory = True, {"ram_available_gib": 6.5, "commit_free_gib": 40.0, "ram_total_gib": 63.6}
+n.upstream_ram_check = True
+_, cands = scheduler.candidates_for(TIER, None, time.time())
+check("switch under memory pressure with upstream_ram_check: still a candidate", n in cands, str([c.name for c in cands]))
+n.upstream_ram_check = False
+_, cands = scheduler.candidates_for(TIER, None, time.time())
+check("switch under memory pressure without the fact: blocked", n not in cands, str([c.name for c in cands]))
+n.mem_pressure, n.memory = False, None
+
 
 # 4) ensure_standby: hold, wait for the standby, give up in time
 async def scenario(agent_answers):

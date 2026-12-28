@@ -95,6 +95,11 @@ nichts.
 verlangt: `["ed25519"]` oder `["ed25519", "mldsa65"]`, wenn seine Konfiguration die hybride Signatur verlangt. Der Router
 schickt einem solchen Knoten keinen `update`-Auftrag, dessen Manifest `signature_mldsa65` fehlt; fehlt das Feld (Updates
 aus, ältere Agenten), gilt nur Ed25519.
+`upstream_ram_check` (Agent 0.46.2, ADR-0226, mit `upstream_fallback`) sagt, dass der Agent vor jeder Freigabe des
+angehaltenen Upstreams den RAM selbst prüft (`max_ram_percent`) und `upstream_blocked` meldet, solange der Start die
+Grenze überschreiten würde. Der Router überlässt die Freigabe dann diesem Urteil: Sein eigener Speicherdruck blockiert
+keine Freigabe mehr, der Block des Agenten schon. Fehlt das Feld, behält der Router seine Speicherdruck-Prüfung für eine
+Freigabe.
 
 ## Rahmen
 

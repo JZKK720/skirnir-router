@@ -77,13 +77,31 @@ check("the node is a candidate for the server's model (no vram_full, no gpu_busy
 code, info = scheduler.assess(n, TIER, 131072, now)
 check("reason code: none (it could serve)", code is None, f"{code} {info}")
 
-# Memory pressure still blocks the release (the server would fill RAM further)
+# Memory pressure still blocks the release for an agent without its own RAM check (the server would fill RAM further)
 n = standby_node()
 n.mem_pressure = True
 _, cands = scheduler.candidates_for(TIER, None, time.time())
 check("memory pressure: no candidate", cands == [])
 code, _ = scheduler.assess(n, TIER, 131072, time.time())
 check("memory pressure: reason MEMORY_PRESSURE", code == scheduler.MEMORY_PRESSURE, str(code))
+
+# ADR-0226: an agent that checks the RAM before a release itself (fact upstream_ram_check) decides it. The router's own
+# memory pressure counts the standby's pages, which stop before the server starts, so it no longer blocks the release;
+# the agent's block still does.
+n = standby_node()
+n.upstream_ram_check, n.mem_pressure = True, True
+_, cands = scheduler.candidates_for(TIER, None, time.time())
+check("agent checks RAM itself: memory pressure does not block the release", cands == [n], str([c.name for c in cands]))
+code, _ = scheduler.assess(n, TIER, 131072, time.time())
+check("agent checks RAM itself: no code under router memory pressure", code is None, str(code))
+n.upstream_blocked = {"reason": "memory", "ram_available_gib": 13.2, "ram_total_gib": 63.6, "need_gib": 15.1,
+                      "limit_percent": 90}
+code, info = scheduler.assess(n, TIER, 131072, time.time())
+check("agent checks RAM itself: the agent's block still refuses, with its numbers",
+      code == scheduler.MEMORY_PRESSURE and info.get("agent") is True and info.get("ram_available_gib") == 13.2, f"{code} {info}")
+n.upstream_ram_check = False   # agents before 0.46.2 keep the router's gate
+code, _ = scheduler.assess(n, TIER, 131072, time.time())
+check("without the fact: memory pressure blocks as before", code == scheduler.MEMORY_PRESSURE, str(code))
 
 # A game still blocks the release (unchanged)
 n = standby_node()

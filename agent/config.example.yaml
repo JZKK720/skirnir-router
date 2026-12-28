@@ -91,6 +91,7 @@ tunnel:                                         # ausgehende Verbindung zum Rout
   #   upstream: http://127.0.0.1:11434          #   its loopback URL (default); only 127.0.0.1 or [::1]
   #   max_ram_percent: 90                       #   0.26.0: start the held upstream only if the RAM in use plus its
   #                                             #   measured need stays at or below this share; 50 to 99, 0 = no check
+  #                                             #   0.46.2: the standby stops before the start, its RAM does not count
   # upstream_profile:                           # 0.40.0 (ADR-0172), nur mit upstream_child: welche Konfiguration der Server
   #                                             #   hat, im Heartbeat; der Router zeigt sie je Knoten und als Header
   #                                             #   X-Skirnir-Upstream-Profile an dessen Antworten. Ohne Block nichts; {} = nur Digest

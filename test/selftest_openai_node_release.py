@@ -129,6 +129,20 @@ async def main():
     check("held while a heavy game runs -> no release", n.tunnel.ws.sent == [])
     n.game_since, n.game_heavy = None, False
 
+    # ADR-0227: under the router's memory pressure the held server is still released for a node whose agent checks the
+    # RAM itself (upstream_ram_check): the release stops the standby first, and the agent decides the RAM (ADR-0226).
+    n.tunnel.ws.sent.clear()
+    n.mem_pressure, n.memory = True, {"ram_available_gib": 6.5, "commit_free_gib": 40.0, "ram_total_gib": 63.6}
+    n.upstream_ram_check = True
+    await poll.prewarm(n, 0, "free", since=n.free_at)
+    check("prewarm under memory pressure with upstream_ram_check: upstream-release sent",
+          n.tunnel.ws.sent == [{"t": "upstream-release"}], str(n.tunnel.ws.sent))
+    n.tunnel.ws.sent.clear()
+    n.upstream_ram_check = False
+    await poll.prewarm(n, 0, "free", since=n.free_at)
+    check("prewarm under memory pressure without the fact: no release", n.tunnel.ws.sent == [], str(n.tunnel.ws.sent))
+    n.mem_pressure, n.memory = False, None
+
     # --- a request needs the model of a held server ---
     r = node()
     push(r, [], upstream_state="held")

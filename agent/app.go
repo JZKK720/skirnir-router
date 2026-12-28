@@ -110,6 +110,7 @@ func newApp(cfg *Config, log *Logger) (*App, error) {
 		f.OllamaSwapGate = a.ollamaUp.SwapGate()
 		f.UpstreamRelease = a.upHold != nil
 		f.UpstreamFallback = a.upHold != nil && a.upHold.fbChild != ""
+		f.UpstreamRAMCheck = a.upHold.ramCheckEnabled()      // ADR-0226: the agent decides a release by RAM
 		f.UpdateSignatures = cfg.Update.requiredSignatures() // 0.46.0 (ADR-0213)
 		return f
 	}

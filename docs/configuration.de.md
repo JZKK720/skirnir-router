@@ -307,7 +307,12 @@ roles:
   ADR-0102) hat keine GPU-busy-Erkennung; der Router bemisst seine Modelle nach den Speicherfakten unten.
   Liegen verfügbarer RAM oder freier Commit `memory_pressure.polls` Heartbeats lang (2) unter `memory_pressure.min_free_gib`
   (8 GiB), steht der Knoten unter Speicherdruck: nichts wird kalt geladen, kein Prewarm; geladene Modelle antworten weiter,
-  entladen wird nichts. Grund-Code `memory_pressure` mit `Retry-After` 60 s. `skirnir-agent game` zeigt, was der Agent erkennt.
+  entladen wird nichts. Grund-Code `memory_pressure` mit `Retry-After` 60 s. Ein Knoten, dessen Agent den RAM vor einer
+  Freigabe selbst prüft (`upstream_ram_check`, Agent 0.46.2, ADR-0226), wird bei einer Freigabe nicht dadurch
+  aufgehalten: Die Prüfung des Agenten entscheidet, und dessen `upstream_blocked` ist der genannte Grund. Seit Router
+  0.80.5 (ADR-0227) gilt das auch für einen Wechsel auf das Standby (die Passung zählt weiter) und für die
+  Vorlade-Freigabe des angehaltenen Servers; ein Kaltladen und der Ollama-Prewarm-Plan behalten die Sperre.
+  `skirnir-agent game` zeigt, was der Agent erkennt.
 - **Prewarm.** Nach dem Online-Gehen und nach `busy → free` lädt der Router die Rang-1-Modelle der Rollen wieder vor, so viele
   zusammen ins VRAM passen. Eine **Residenz-Regel** holt ein verdrängtes Rang-1-Modell zurück, wenn der Verdränger 5 min nicht
   mehr gefragt wurde – sonst bliebe „warm zuerst“ dauerhaft auf der Ausweichstufe hängen.

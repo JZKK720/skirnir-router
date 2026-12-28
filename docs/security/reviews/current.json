@@ -1,94 +1,86 @@
 {
- "schema_version": 1,
- "status": "completed",
- "base_sha": "ddf85c1039f92a6ce4e5432686cf3ade46b57d84",
- "change_digest": "c59bb86c4612e208260a120fc48747dad5f4a3cc5f936cd02f5659372185be54",
- "reviewer": "AI assistant (Copilot SDK in VS Code) change-bound review",
- "summary": "Fork-deployment hardening for the container path: router/compose.yaml maps host 21434/21435 instead of 11434/11435 (ADR-0224), router version 0.80.3, docs/changelog updates, and a new GitHub Actions workflow .github/workflows/router-image.yml that builds router/ and pushes to GHCR on main and v* tags (ADR-0225). The workflow uses only GITHUB_TOKEN with contents: read and packages: write, pins actions/checkout to a full commit SHA, has no pull_request trigger, builds only the existing Dockerfile/container lock, and publishes only linux/amd64. Review findings fixed: (1) the publish job is guarded with if github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') so manual workflow_dispatch from a feature branch cannot publish; a RegistryWorkflowTests case covers the guard. (2) ensure_loaded and ensure_standby now return False without sending a release or hold order when the admission deadline has already passed, with rejected-case coverage in test/selftest_openai_node_release.py. The compose change only moves host port mappings; the router still listens on 11434/11435 inside the container. No change to authentication, control/API authorization, agent enrollment, cloud egress, memory/session stores, signing or update paths. The snapshot also contains the earlier branch commits (ADRs 0221-0223 and the agent/router standby code and tests); they were authored earlier and are not re-reviewed here beyond confirming this change does not touch them.",
- "reviewed_paths": [
-  ".github/workflows/router-image.yml",
-  "AGENTS.md",
-  "CHANGELOG.md",
-  "README.de.md",
-  "README.md",
-  "agent/upstream_hold.go",
-  "agent/upstream_hold_drain_test.go",
-  "design/continuous-security-review.md",
-  "design/router-container.md",
-  "design/routing-algorithm.md",
-  "docs/adr/0221-a-standby-release-waits-for-running-answers-without-a-fixed-deadline.md",
-  "docs/adr/0222-a-node-without-a-gpu-gets-main-memory-room-for-a-standby-switch.md",
-  "docs/adr/0223-a-request-waits-for-a-standby-release-within-its-admission-deadline.md",
-  "docs/adr/0224-the-container-router-publishes-on-non-ollama-host-ports.md",
-  "docs/adr/0225-the-router-image-is-published-to-github-container-registry.md",
-  "docs/adr/README.md",
-  "docs/install-router.de.md",
-  "docs/install-router.md",
-  "docs/reference.de.md",
-  "docs/reference.md",
-  "docs/security/risk-register.json",
-  "docs/security/threat-model.md",
-  "router/compose.yaml",
-  "router/skirnir_router/common.py",
-  "router/skirnir_router/nodes.py",
-  "router/skirnir_router/openai_node.py",
-  "router/skirnir_router/proxy.py",
-  "test/selftest_container_image.py",
-  "test/selftest_cpu_node.py",
-  "test/selftest_node_assessment.py",
-  "test/selftest_openai_node_release.py",
-  "test/selftest_switch_waits_for_gap.py"
- ],
- "boundaries": [
-  "B8",
-  "B9"
- ],
- "risk_ids": [
-  "TM-14",
-  "TM-16"
- ],
- "findings": [],
- "tests": [
-  {
-   "command": "python test/selftest_container_image.py RegistryWorkflowTests ComposeTests",
-   "result": "passed",
-   "evidence": "10 tests: workflow triggers/guard/permissions/pinning/tags and compose host ports 21434/21435."
-  },
-  {
-   "command": "docker run ... skirnir-router:0.80.3 python -u test/selftest_openai_node_release.py",
-   "result": "passed",
-   "evidence": "ALLE OK, including expired deadline -> no release order and expired deadline -> no hold order."
-  },
-  {
-   "command": "python test/check_pinned_references.py && python test/selftest_pinned_references.py",
-   "result": "passed",
-   "evidence": "0 findings; the new workflow's actions/checkout is pinned to a 40-hex SHA."
-  },
-  {
-   "command": "python test/check_adr_index.py",
-   "result": "passed",
-   "evidence": "225 ADRs, index current after --write."
-  },
-  {
-   "command": "python test/check_public_changes.py --base origin/main",
-   "result": "passed",
-   "evidence": "0 findings over the staged diff; manual privacy review also performed."
-  },
-  {
-   "command": "ruff check . && python test/check_control_flow.py",
-   "result": "passed",
-   "evidence": "All checks passed; control flow 0 findings."
-  },
-  {
-   "command": "docker build -t skirnir-router:0.80.3 router/",
-   "result": "passed",
-   "evidence": "Image built from the pinned base and container lock; runtime smoke on host 21434/21435 answered /api/version 0.80.3 while Ollama kept 127.0.0.1:11434."
-  }
- ],
- "limitations": [
-  "The security review is change-bound and AI-executed in automation, not an independent auditor verdict.",
-  "The router-image workflow was validated statically (YAML parsing, pinned-action, trigger and ref-guard assertions); it has not run on GitHub Actions for the tag path here.",
-  "The earlier branch commits (ADRs 0221-0223 and their router/agent code) were not re-reviewed here; they retain their earlier review history.",
-  "Deployment validation used this host's local Docker Desktop; GitHub Actions runner permissions for packages: write are assumed enabled for the fork."
- ]
+  "schema_version": 1,
+  "status": "completed",
+  "base_sha": "6c613a79634e0e72f578b3c812ee99d4f73c092a",
+  "change_digest": "816cc11659d7147ad6866eff3e7bbb7e995958f08042e1af742767403622dca0",
+  "reviewer": "AI assistant (Copilot SDK in VS Code) change-bound review",
+  "summary": "Router 0.80.5 (ADR-0227) extends the ADR-0226 rule from the release branch of scheduler.assess to the two other actions that stop the process holding the memory before anything loads: a standby switch, and the prewarm release of a held OpenAI-compatible server. With the already existing agent fact upstream_ram_check (announced only with upstream_fallback and max_ram_percent != 0), scheduler.assess no longer returns memory_pressure for n.standby_switch(model) - the same condition as the release branch, not a second predicate; the model still has to fit standby_budget_gib (card minus reserve, desktop baseline and foreign VRAM). poll.prewarm no longer skips a release of a held server (upstream_ram_check, openai_upstream, not loads_single_models, upstream_state == held) on memory pressure. Traced: no new protocol field, endpoint, auth, role, data-class, cloud, session, signing, update or dependency path; the changed code reads an existing boolean on the node object and only widens which candidate can be selected for a model the node itself offers. The fact is deliberately not tied to gpu_present: a node whose card the agent does not probe (gpu.probe: none) reports gpu_present: false and still has a standby; the fact already implies an OpenAI-compatible upstream with a fallback and max_ram_percent. The trust boundary is unchanged from ADR-0226 (B3, router <-> agent telemetry): the fact is an assertion of an already approved node about its own child processes, and the node already controlled this path through upstream_blocked. Security-relevant behaviour checked for regressions: (1) the agent's own measured RAM check remains the deciding gate for a release (ADR-0226), and a refusal after the standby's stop restores the standby; (2) cold loads, the Ollama prewarm plan and the residency rule keep the gate; (3) older agents without the fact behave exactly as before. No introduced finding requiring a fix was identified. This record binds the merge-base and the whole staged diff, which still includes the ADR-0226 agent and router changes reviewed earlier on this branch (agent 0.46.2, router 0.80.4).",
+  "reviewed_paths": [
+    "CHANGELOG.md",
+    "agent/app.go",
+    "agent/config.example.yaml",
+    "agent/config.go",
+    "agent/facts.go",
+    "agent/ollamawatch.go",
+    "agent/upstream_hold.go",
+    "agent/upstream_start_held_test.go",
+    "agent/supervisor.go",
+    "agent/procmem_windows.go",
+    "design/routing-algorithm.md",
+    "docs/adr/0226-a-standby-release-does-not-count-the-standbys-own-ram.md",
+    "docs/adr/0227-memory-pressure-does-not-block-an-agent-checked-release-or-standby-switch.md",
+    "docs/adr/README.md",
+    "docs/configuration.de.md",
+    "docs/configuration.md",
+    "docs/protocol.de.md",
+    "docs/protocol.md",
+    "docs/protocol/facts.schema.json",
+    "docs/protocol/ollama-state.schema.json",
+    "docs/reference.de.md",
+    "docs/reference.md",
+    "router/skirnir_router/common.py",
+    "router/skirnir_router/nodes.py",
+    "router/skirnir_router/poll.py",
+    "router/skirnir_router/registry.py",
+    "router/skirnir_router/scheduler.py",
+    "test/selftest_node_assessment.py",
+    "test/selftest_openai_node_release.py",
+    "test/selftest_openai_node_standby.py",
+    "test/selftest_server_while_standby.py",
+    "test/selftest_standby_switch.py",
+    "docs/security/threat-model.md",
+    "docs/security/risk-register.json",
+    "design/continuous-security-review.md"
+  ],
+  "boundaries": [
+    "B3"
+  ],
+  "risk_ids": [
+    "TM-07",
+    "TM-08"
+  ],
+  "findings": [],
+  "tests": [
+    {
+      "command": "python test/selftest_node_assessment.py && python test/selftest_standby_switch.py && python test/selftest_openai_node_release.py && python test/selftest_server_while_standby.py && python test/selftest_upstream_blocked.py",
+      "result": "passed",
+      "evidence": "0 failures each; new checks: a standby switch under memory pressure with upstream_ram_check is not blocked (candidate stays selectable) while a cold load with the fact still is; prewarm under memory pressure sends upstream-release with the fact and sends nothing without it; the 4224-state matrix in selftest_node_assessment.py still agrees."
+    },
+    {
+      "command": "python test/run_selftests.py <all 135 selftest files>",
+      "result": "passed",
+      "evidence": "SELFTESTS: 135 passed, 0 failed, 32 jobs, 62s."
+    },
+    {
+      "command": "ruff check router test && python test/check_control_flow.py && python test/check_adr_index.py && python test/check_config_example.py && python router/router.py --check router/config.example.yaml --pure",
+      "result": "passed",
+      "evidence": "ruff: All checks passed; control flow 0 findings; ADR index 227 ADRs current; config example 399 schema keys; configuration ok (5 roles, 7 models)."
+    },
+    {
+      "command": "cd agent && go test ./...",
+      "result": "passed",
+      "evidence": "Run earlier on this branch for the ADR-0226 agent 0.46.2 code (ok github.com/psewar/skirnir/agent 27.2s); no agent file changed in the ADR-0227 increment."
+    },
+    {
+      "command": "python test/check_public_changes.py && python tools/check_neutral.py --by JZKK720",
+      "result": "passed",
+      "evidence": "Public-change scan: 0 finding(s) over the staged diff; check_neutral: 839 files and 2 commits of this branch clean (synthetic names only, manual review of added lines performed)."
+    }
+  ],
+  "limitations": [
+    "The security review is change-bound and AI-executed in automation, not an independent auditor verdict.",
+    "A live deployment of router 0.80.5 was not part of this review; the behaviour change is pinned by the Python self-tests listed above.",
+    "The router no longer independently guards a standby switch or prewarm release on a node whose agent checks RAM itself; a node that reports upstream_ram_check could in principle be malicious, but it is an approved node that already controls its own child processes and could already withhold upstream_blocked. Recorded as residual risk of TM-07, not a new finding.",
+    "The ADR-0226 record's Windows-only measurement path limitations still hold for the agent half of the staged diff."
+  ]
 }

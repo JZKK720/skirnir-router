@@ -34,7 +34,12 @@ import (
 // starts with the upstream held and the standby serving; the router releases the upstream when it wants it (a request
 // for its model, its window). Before every release the agent checks that the RAM in use plus the upstream's measured
 // need stays within tunnel.upstream_fallback.max_ram_percent; otherwise the upstream stays held and the watcher reports
-// upstream_blocked until there is room again.
+// upstream_blocked until there is room again. The standby's memory does not count as in use (agent 0.46.2, ADR-0226):
+// it stops before the server starts, so its working set is free for the start. Counting it kept the server held as long
+// as the standby served (need 15.1 GiB, 13.2 of 63.6 GiB available next to a standby holding ~24 GiB: refused for more
+// than two hours). The decision rests on the RAM measured after the standby's stop, not on a prediction: a live reading
+// of the standby's process tree was 0.1 GiB while it held 24 GiB (its runner still attaching to the child's job) and
+// refused a release that fitted. A refused start restarts the standby, so the node keeps serving.
 //
 // What the need is (agent 0.35.1, ADR-0092, replaces the measure of ADR-0037): the larger of the peak private working set
 // of the server's process tree (sampled while it runs) and the RAM that became available when it stopped, without what
@@ -65,20 +70,24 @@ type upstreamHold struct {
 	sw      *upstreamSwitch // where the tunnel sends requests; nil without a standby
 
 	// 0.26.0, only with a standby: what the agent remembers about the upstream and the RAM check before a release
-	memoPath  string                 // <identity dir>/upstream.json; "" = nothing remembered, no held start
-	memo      upstreamMemo           // models and RAM need (ADR-0092)
-	savedNeed uint64                 // memo.NeedBytes as last written; the sampler writes again when it rose by needSaveStep
-	dirty     bool                   // memo changed since the last write
-	maxRAMPct int                    // tunnel.upstream_fallback.max_ram_percent; 0 = no check
-	mem       func() (MemFact, bool) // RAM now (memoryFact; tests replace it)
-	cache     func() (uint64, bool)  // system file cache now (systemCacheBytes; tests replace it)
-	measure   func() (procMem, bool) // memory of the running upstream's tree (Supervisor.childMemory)
-	config    string                 // Supervisor.childConfig of the upstream: a change relearns the need
-	blocked   *UpstreamBlocked       // the last release was refused for this reason; nil = not blocked
+	memoPath   string                 // <identity dir>/upstream.json; "" = nothing remembered, no held start
+	memo       upstreamMemo           // models and RAM need (ADR-0092)
+	savedNeed  uint64                 // memo.NeedBytes as last written; the sampler writes again when it rose by needSaveStep
+	dirty      bool                   // memo changed since the last write
+	maxRAMPct  int                    // tunnel.upstream_fallback.max_ram_percent; 0 = no check
+	mem        func() (MemFact, bool) // RAM now (memoryFact; tests replace it)
+	standbyMem func() (procMem, bool) // memory of the standby's tree (Supervisor.childMemory of fbChild); nil = no standby
+	cache      func() (uint64, bool)  // system file cache now (systemCacheBytes; tests replace it)
+	measure    func() (procMem, bool) // memory of the running upstream's tree (Supervisor.childMemory)
+	config     string                 // Supervisor.childConfig of the upstream: a change relearns the need
+	blocked    *UpstreamBlocked       // the last release was refused for this reason; nil = not blocked
 
 	mu        sync.Mutex // one order at a time, in arrival order; the Ollama updater takes it too (lockStandby)
 	held      bool
-	fbRunning bool // the standby was started for this hold
+	fbRunning bool    // the standby was started for this hold
+	fbFreed   float64 // what the standby's last stop made available, measured (a refusal rests on this, not on a live read)
+	fbKnown   bool    // a stop of the standby was measured: fbFreed may be judged by (even when it is 0)
+	fbPeak    float64 // most the standby was seen to hold: raises the credit for clearing a block, never for a refusal
 
 	onStandbyStart func() // called right after the standby was started (OllamaUpdater.standbyStarted); nil = none
 }
@@ -104,6 +113,7 @@ func newUpstreamHold(sup *Supervisor, child string, fb *FallbackCfg, sw *upstrea
 	u.config = sup.childConfig(child)
 	if fb != nil && sw != nil {
 		u.fbChild, u.fbURL, u.sw = fb.Child, fb.Upstream, sw
+		u.standbyMem = func() (procMem, bool) { return sup.childMemory(fb.Child) }
 		if fb.MaxRAMPercent != nil {
 			u.maxRAMPct = *fb.MaxRAMPercent
 		}
@@ -169,10 +179,41 @@ func (u *upstreamHold) startHeld(now time.Time) bool {
 	return true
 }
 
-// ramBlock: would starting the upstream take the RAM over max_ram_percent? In use now plus the remembered need. The
-// standby's own RAM counts although it stops first (its models sit in VRAM, the process holds little) - erring on the
-// safe side. nil = no check configured, need not learned yet, RAM not measurable, or it fits.
-func (u *upstreamHold) ramBlock() *UpstreamBlocked {
+// ramCheckEnabled: does this agent judge a release of the held upstream by the RAM (tunnel.upstream_fallback
+// .max_ram_percent not 0)? The router reads it as the fact upstream_ram_check and then leaves the decision to this check
+// instead of applying its own memory pressure to a release (agent 0.46.2, ADR-0226).
+func (u *upstreamHold) ramCheckEnabled() bool {
+	return u != nil && u.fbChild != "" && u.maxRAMPct > 0
+}
+
+// standbyObserved: note what the standby holds right now (sample). Only ever raises what its stop is expected to free,
+// for clearing a block again: a live reading of its tree is a partial read right after its start (0.1 GiB while it
+// holds 24 GiB), so it never lowers the credit and never causes a refusal.
+func (u *upstreamHold) standbyObserved() {
+	if !u.fbRunning || u.standbyMem == nil {
+		return
+	}
+	if pm, ok := u.standbyMem(); ok {
+		if g := gib(pm.Resident); g > u.fbPeak {
+			u.fbPeak = g
+		}
+	}
+}
+
+// standbyCredit: how much RAM the standing standby's stop gives back as far as it is known: what its last stop freed,
+// measured (fbFreed), or the most it was seen to hold since (fbPeak), whichever is larger. 0 = nothing known yet.
+// Only ever used to clear a block (sample); a refusal rests on the measured RAM after the stop (apply).
+func (u *upstreamHold) standbyCredit() float64 {
+	if !u.fbRunning {
+		return 0
+	}
+	return max(u.fbFreed, u.fbPeak)
+}
+
+// ramBlock: would starting the upstream take the RAM over max_ram_percent, crediting credit GiB that will be free by
+// then? RAM in use now, minus credit, plus the remembered need. nil = no check configured, need not learned yet, RAM
+// not measurable, or it fits.
+func (u *upstreamHold) ramBlock(credit float64) *UpstreamBlocked {
 	if u.maxRAMPct <= 0 || u.memo.NeedBytes == 0 || u.mem == nil {
 		return nil
 	}
@@ -181,7 +222,7 @@ func (u *upstreamHold) ramBlock() *UpstreamBlocked {
 		return nil
 	}
 	need := gib(u.memo.NeedBytes)
-	if m.RAMTotalGiB-m.RAMAvailableGiB+need <= m.RAMTotalGiB*float64(u.maxRAMPct)/100 {
+	if m.RAMTotalGiB-m.RAMAvailableGiB-credit+need <= m.RAMTotalGiB*float64(u.maxRAMPct)/100 {
 		return nil
 	}
 	return &UpstreamBlocked{Reason: blockedMemory, RAMAvailableGiB: m.RAMAvailableGiB, RAMTotalGiB: m.RAMTotalGiB,
@@ -215,7 +256,8 @@ func (u *upstreamHold) sample() {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.held {
-		if u.blocked != nil && u.ramBlock() == nil {
+		u.standbyObserved()
+		if u.blocked != nil && u.ramBlock(u.standbyCredit()) == nil {
 			u.log.Infof("upstream: RAM has room for %s again - no longer blocked", u.child)
 			u.setBlocked(nil)
 		}
@@ -321,6 +363,35 @@ func (u *upstreamHold) releasedSince(before ramSnap) release {
 	return best
 }
 
+// standbyStopped: how much the standby's stop made available and whether that could be read, for judging a refusal
+// without stopping it again (standbyCredit). The rise of the available RAM, file cache included: the standby's runner
+// maps its model as a file, and those pages are available again once it ends - unlike releasedSince, which wants the
+// server's own memory and therefore takes the cache out. Reads twice (right away and after releaseSettle), the larger
+// value. ok=false = not measurable: the stop says nothing about the standby's worth either way.
+func (u *upstreamHold) standbyStopped(before ramSnap, measured bool) (float64, bool) {
+	if !measured {
+		if releaseSettle > 0 {
+			time.Sleep(releaseSettle)
+		}
+		return 0, false
+	}
+	best, read := 0.0, false
+	for i := range 2 {
+		if i > 0 {
+			time.Sleep(releaseSettle)
+		}
+		now, ok := u.snapRAM()
+		if !ok {
+			continue
+		}
+		read = true
+		if rise := now.avail.RAMAvailableGiB - before.avail.RAMAvailableGiB; rise > best {
+			best = rise
+		}
+	}
+	return best, read
+}
+
 // gibToBytes: a GiB difference as bytes; negative = 0.
 func gibToBytes(g float64) uint64 {
 	if g <= 0 {
@@ -411,19 +482,52 @@ func (u *upstreamHold) apply(hold bool, now time.Time) {
 		u.startFallback(now)
 		return
 	}
-	if b := u.ramBlock(); b != nil {
-		// Checked before anything changes: the standby keeps serving, the router gets the reason as a fact
-		u.log.Warnf("upstream-release refused: %s needs %.1f GiB, %.1f of %.1f GiB available - RAM would exceed %d %%; stays held",
-			u.child, b.NeedGiB, b.RAMAvailableGiB, b.RAMTotalGiB, b.LimitPercent)
-		u.setBlocked(b)
-		return
+	if !u.fbRunning {
+		// No standby in the way: the measured RAM alone decides, before anything changes
+		if b := u.ramBlock(0); b != nil {
+			u.log.Warnf("upstream-release refused: %s needs %.1f GiB, %.1f of %.1f GiB available - RAM would exceed %d %%; stays held",
+				u.child, b.NeedGiB, b.RAMAvailableGiB, b.RAMTotalGiB, b.LimitPercent)
+			u.setBlocked(b)
+			return
+		}
+	}
+	// A refusal that leaves the standby serving costs nothing; it may only rest on a credit its stop is known to give
+	// back (standbyCredit: measured, or the most it was seen to hold), never on a live reading that a partial process
+	// tree made too small (ADR-0226). Before a stop was measured the release goes through to the measurement below.
+	if u.fbRunning && u.fbKnown {
+		u.standbyObserved() // a model loaded since the last sample raises the credit before it is used
+		if b := u.ramBlock(u.standbyCredit()); b != nil {
+			u.log.Warnf("upstream-release refused: %s needs %.1f GiB, %.1f of %.1f GiB available (the standby's stop frees %.1f GiB) - RAM would exceed %d %%; stays held",
+				u.child, b.NeedGiB, b.RAMAvailableGiB, b.RAMTotalGiB, u.standbyCredit(), b.LimitPercent)
+			u.setBlocked(b)
+			return
+		}
 	}
 	if u.blocked != nil {
 		u.setBlocked(nil)
 	}
 	u.watch.SetHeld(false, now) // report first: the router stops sending to the standby while its answers finish
-	if u.stopFallback() {
+	hadStandby := u.fbRunning
+	if hadStandby {
+		// ADR-0226: the standby stops before the server starts and gives its RAM back, so the decision is taken on the
+		// RAM measured after its stop. Its stop also teaches what it is worth (fbFreed), so the next refusal can be
+		// answered without stopping it.
+		before, measured := u.snapRAM()
+		u.stopFallback()
 		u.watch.SetHeld(false, time.Now()) // the start grace counts from the upstream's start, not from the drain
+		if freed, read := u.standbyStopped(before, measured); read {
+			u.fbFreed, u.fbKnown = freed, true
+		}
+	}
+	if b := u.ramBlock(0); b != nil {
+		u.log.Warnf("upstream-release refused: %s needs %.1f GiB, %.1f of %.1f GiB available - RAM would exceed %d %%; stays held",
+			u.child, b.NeedGiB, b.RAMAvailableGiB, b.RAMTotalGiB, b.LimitPercent)
+		if hadStandby {
+			u.watch.SetHeld(true, now) // the server does not start after all: held, and the standby serves again
+			u.startFallback(now)
+		}
+		u.setBlocked(b)
+		return
 	}
 	u.sup.Release(u.child)
 	u.held = false
@@ -439,6 +543,7 @@ func (u *upstreamHold) startFallback(now time.Time) {
 	u.sw.set(true)
 	u.watch.SetFallback(u.fbURL, now)
 	u.fbRunning = true
+	u.fbPeak = 0 // a new standby instance: what it holds has yet to be seen (fbFreed, the measured stop, stays)
 	u.log.Infof("upstream-hold: standby %s started in place of %s", u.fbChild, u.child)
 	if u.onStandbyStart != nil {
 		u.onStandbyStart()
