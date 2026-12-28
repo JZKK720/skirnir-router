@@ -174,6 +174,19 @@ for way, want in (("cold_fit", scheduler.MEMORY_PRESSURE), ("warm", None), ("sta
                                {"model": TIER_MODEL[way], "num_ctx": CTX, "busy_ok": False}, CTX, now)
     check(f"memory pressure, {way}: code {want}", code == want, str(code))
 
+# ADR-0227: a node whose agent checks the RAM itself (upstream_ram_check, ADR-0226) is not blocked by the router's
+# memory pressure on a standby switch: the hold stops the server first (its memory is what the router's figure counts)
+# and the fit is measured against the empty node (standby_budget_gib). A cold load keeps the gate.
+for gpu in (True, False):
+    n = node("standby_fit", "free", "", False, ("closed", 0), True, now, gpu)
+    n.upstream_ram_check = True
+    code, info = scheduler.assess(n, {"model": TIER_MODEL["standby_fit"], "num_ctx": CTX, "busy_ok": False}, CTX, now)
+    check(f"memory pressure, standby switch with upstream_ram_check (gpu={gpu}): not blocked", code is None, f"{code} {info}")
+    n = node("cold_fit", "free", "", False, ("closed", 0), True, now, gpu)
+    n.upstream_ram_check = True
+    code, _ = scheduler.assess(n, {"model": "mid:27b", "num_ctx": CTX, "busy_ok": False}, CTX, now)
+    check(f"memory pressure, cold load with upstream_ram_check (gpu={gpu}): still blocked", code == scheduler.MEMORY_PRESSURE, str(code))
+
 # --- Without a GPU (ADR-0102): sized by main memory, foreign memory never makes it gpu_busy ---
 CPU_EXPECT = {"cold_fit": None, "cold_full": scheduler.VRAM_FULL, "cold_foreign": scheduler.VRAM_FULL,
               "too_large": scheduler.MODEL_TOO_LARGE, "warm": None}

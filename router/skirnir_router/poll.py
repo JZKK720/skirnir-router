@@ -441,7 +441,12 @@ async def prewarm(node, delay, reason, since=None):
     game_blocks = game_blocks_prewarm(node, time.time())
     if game_blocks:
         node.prewarm_after_game = True
-    if node.mem_pressure or game_blocks:
+    # Router 0.80.5 (ADR-0227): releasing a held OpenAI-compatible server stops the standby first and the agent decides
+    # the RAM itself (upstream_ram_check, ADR-0226). The router's memory pressure counts the standby's pages, so it no
+    # longer stops that release here either; any other prewarm (a cold load into Ollama) keeps the gate.
+    agent_releases = (node.upstream_ram_check and node.openai_upstream and not node.loads_single_models
+                      and node.upstream_state == openai_node.HELD)
+    if (node.mem_pressure and not agent_releases) or game_blocks:
         # Agent >= 0.17.0: RAM is tight or a game is reported (e.g., still in game_sustain window) - no loading, as that
         # would further fill memory; only after the game ends and memory pressure subsides (no load-evict ping-pong)
         log.info("prewarm on %s skipped (%s): %s", node.name, reason, "memory pressure" if node.mem_pressure else "game running")

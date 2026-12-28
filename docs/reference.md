@@ -288,6 +288,11 @@ room, the standby serves again and the block stands with the measured numbers. T
 `upstream_ram_check` once the check is configured (`max_ram_percent` not 0); the router then leaves the release to the
 agent's verdict and its own memory pressure no longer blocks a release (that figure counts the standby's pages too).
 
+The same holds for the other two actions that stop the memory holder first (router 0.80.5, ADR-0227): a **standby
+switch** on a node whose agent checks the RAM itself is not refused by the router's memory pressure; the model still
+has to fit the empty node (`standby_budget_gib`). A **prewarm release** of the held server is not skipped on memory
+pressure either. A cold load, the Ollama prewarm plan and agents without the fact keep the gate.
+
 **What the RAM need is** (agent 0.35.1, ADR-0092): the larger of two measures, plus 10 %. One is the peak private
 working set of the server's process tree (its private pages in RAM, including memory it locked for the GPU), sampled
 every 30 s while it runs and once more before a hold (Windows only, where the agent lists the tree). File pages the

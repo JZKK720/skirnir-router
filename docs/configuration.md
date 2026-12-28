@@ -297,7 +297,9 @@ roles:
   `memory_pressure.polls` heartbeats (2), the node is under memory pressure: nothing is loaded cold and no prewarm runs,
   loaded models keep answering and nothing is unloaded. Reason code `memory_pressure` with `Retry-After` 60 s.
   A node whose agent checks the RAM before a release itself (`upstream_ram_check`, agent 0.46.2, ADR-0226) is not held
-  back by this on a release: the agent's own check decides, and its `upstream_blocked` is the reason given.
+  back by this on a release: the agent's own check decides, and its `upstream_blocked` is the reason given. Since router
+  0.80.5 (ADR-0227) the same holds for a standby switch (the fit still counts) and for the prewarm release of the held
+  server; a cold load and the Ollama prewarm plan keep the gate.
   `skirnir-agent game` prints what the agent detects.
 - **Prewarm.** After coming online and after `busy → free` the router preloads the rank-1 models of the roles, as many as fit
   into VRAM together. A **residency rule** brings back an evicted rank-1 model once the evictor has not been requested for

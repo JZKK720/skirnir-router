@@ -2,9 +2,9 @@
   "schema_version": 1,
   "status": "completed",
   "base_sha": "6c613a79634e0e72f578b3c812ee99d4f73c092a",
-  "change_digest": "a3e59831282209a1b821585165b3ab8e62e77c0c27dbc75562d7c4171a7030f9",
+  "change_digest": "816cc11659d7147ad6866eff3e7bbb7e995958f08042e1af742767403622dca0",
   "reviewer": "AI assistant (Copilot SDK in VS Code) change-bound review",
-  "summary": "Agent 0.46.2 / router 0.80.4 fix a release deadlock and its router-side mirror (ADR-0226). A first version of the agent's RAM check (agent/upstream_hold.go ramBlock) subtracted the standby's live process-tree working set; live evidence showed that reading is unsound (0.1 GiB while the standby held 24 GiB), so the final code decides on the RAM measured after stopFallback: the standby's stop is measured (standbyStopped, files-cache pages included) and the server starts only if that measured figure has room, otherwise the server stays held, the standby is started again and upstream_blocked is reported with the measured numbers. A refusal that leaves the standby serving may only rest on a credit the standby's stop is known to give back (measured release or the most it was seen to hold, never a lower live reading), so a repeated refusal does not stop the standby again; clearing a block (sample) uses the larger of those. The router's own coarse memory pressure (available RAM below min_free_gib) also blocked a release before it read the agent's block; the new optional agent fact upstream_ram_check (announced only with upstream_fallback and max_ram_percent != 0) makes scheduler.assess leave a release to the agent's verdict. Traced: the new fact is a boolean in the same opt-in feature-flag class as upstream_release/upstream_fallback, read only where those are already true, validated by the protocol schema tests, and it only widens which node is a release candidate for its own OpenAI-compatible server - no new endpoint, no auth, role, data-class, cloud, session, signing or update path is touched. The changed trust boundary is B3 (router <-> agent telemetry): both sides already treat agent reports as assertions of that host, and the change does not add a decision the agent did not already influence (upstream_blocked already steered candidate selection). Security-relevant behaviour checked for regressions: (1) an agent announcing upstream_ram_check is no longer held back by the router's memory-pressure gate on a release; a compromised approved agent could already influence this path by withholding upstream_blocked, and it already controls its own child processes, so the change adds no new authority - recorded as residual risk of TM-07, not a new finding. (2) The measured-stop decision can only make the check allow a start it previously refused, and it is bounded by the RAM actually measured free after the standby ended, with the server staying held and the standby restarted when the figure has no room. (3) Only the standby's own process tree and the system-wide available RAM are read (not foreign processes individually), so other tenants of the node are still counted. (4) The fact is rejected unless upstream_fallback is present, matching the existing validation pattern in registry.node_spec_from_entry; Node.__init__ and nodes.apply_spec default it to False so an existing node keeps the router's gate until a new hello arrives. No introduced finding requiring a fix was identified. The earlier branch content (ADRs 0221-0225, container/CI changes) is not re-reviewed here.",
+  "summary": "Router 0.80.5 (ADR-0227) extends the ADR-0226 rule from the release branch of scheduler.assess to the two other actions that stop the process holding the memory before anything loads: a standby switch, and the prewarm release of a held OpenAI-compatible server. With the already existing agent fact upstream_ram_check (announced only with upstream_fallback and max_ram_percent != 0), scheduler.assess no longer returns memory_pressure for n.standby_switch(model) - the same condition as the release branch, not a second predicate; the model still has to fit standby_budget_gib (card minus reserve, desktop baseline and foreign VRAM). poll.prewarm no longer skips a release of a held server (upstream_ram_check, openai_upstream, not loads_single_models, upstream_state == held) on memory pressure. Traced: no new protocol field, endpoint, auth, role, data-class, cloud, session, signing, update or dependency path; the changed code reads an existing boolean on the node object and only widens which candidate can be selected for a model the node itself offers. The fact is deliberately not tied to gpu_present: a node whose card the agent does not probe (gpu.probe: none) reports gpu_present: false and still has a standby; the fact already implies an OpenAI-compatible upstream with a fallback and max_ram_percent. The trust boundary is unchanged from ADR-0226 (B3, router <-> agent telemetry): the fact is an assertion of an already approved node about its own child processes, and the node already controlled this path through upstream_blocked. Security-relevant behaviour checked for regressions: (1) the agent's own measured RAM check remains the deciding gate for a release (ADR-0226), and a refusal after the standby's stop restores the standby; (2) cold loads, the Ollama prewarm plan and the residency rule keep the gate; (3) older agents without the fact behave exactly as before. No introduced finding requiring a fix was identified. This record binds the merge-base and the whole staged diff, which still includes the ADR-0226 agent and router changes reviewed earlier on this branch (agent 0.46.2, router 0.80.4).",
   "reviewed_paths": [
     "CHANGELOG.md",
     "agent/app.go",
@@ -18,6 +18,7 @@
     "agent/procmem_windows.go",
     "design/routing-algorithm.md",
     "docs/adr/0226-a-standby-release-does-not-count-the-standbys-own-ram.md",
+    "docs/adr/0227-memory-pressure-does-not-block-an-agent-checked-release-or-standby-switch.md",
     "docs/adr/README.md",
     "docs/configuration.de.md",
     "docs/configuration.md",
@@ -29,10 +30,14 @@
     "docs/reference.md",
     "router/skirnir_router/common.py",
     "router/skirnir_router/nodes.py",
+    "router/skirnir_router/poll.py",
     "router/skirnir_router/registry.py",
     "router/skirnir_router/scheduler.py",
+    "test/selftest_node_assessment.py",
+    "test/selftest_openai_node_release.py",
     "test/selftest_openai_node_standby.py",
     "test/selftest_server_while_standby.py",
+    "test/selftest_standby_switch.py",
     "docs/security/threat-model.md",
     "docs/security/risk-register.json",
     "design/continuous-security-review.md"
@@ -47,40 +52,35 @@
   "findings": [],
   "tests": [
     {
-      "command": "cd agent && gofmt -l . && go vet ./... && GOOS=windows go vet ./... && go test ./...",
+      "command": "python test/selftest_node_assessment.py && python test/selftest_standby_switch.py && python test/selftest_openai_node_release.py && python test/selftest_server_while_standby.py && python test/selftest_upstream_blocked.py",
       "result": "passed",
-      "evidence": "gofmt printed nothing; both vets silent; ok github.com/psewar/skirnir/agent 27.2s including TestReleaseRAMCheck, TestReleaseRAMCheckExcludesStandby (now incl. the live node's numbers: 6.5 GiB available, a 0.1 GiB tree reading, a stop freeing 24 GiB), TestRefusalCreditsMeasuredStandbyAndBlockClears (new), TestFactUpstreamRAMCheck and the protocol conformance tests (TestProtocolFactsMatchSchema reads the new upstream_ram_check field from facts.schema.json)."
+      "evidence": "0 failures each; new checks: a standby switch under memory pressure with upstream_ram_check is not blocked (candidate stays selectable) while a cold load with the fact still is; prewarm under memory pressure sends upstream-release with the fact and sends nothing without it; the 4224-state matrix in selftest_node_assessment.py still agrees."
     },
     {
-      "command": "python test/selftest_protocol.py",
+      "command": "python test/run_selftests.py <all 135 selftest files>",
       "result": "passed",
-      "evidence": "Ran 22 tests in 3.9s, OK: every fact the router reads is in facts.schema.json, every schema property has a description and example, strict validation of the new field."
+      "evidence": "SELFTESTS: 135 passed, 0 failed, 32 jobs, 62s."
     },
     {
-      "command": "python test/selftest_server_while_standby.py && python test/selftest_openai_node_standby.py && python test/selftest_upstream_blocked.py && python test/selftest_node_assessment.py",
+      "command": "ruff check router test && python test/check_control_flow.py && python test/check_adr_index.py && python test/check_config_example.py && python router/router.py --check router/config.example.yaml --pure",
       "result": "passed",
-      "evidence": "0 failures each; new checks: a node with upstream_ram_check is a release candidate under router memory pressure, its agent's block still refuses with agent:true numbers, a node without the fact keeps the router's gate, and the fact reaches the node spec."
+      "evidence": "ruff: All checks passed; control flow 0 findings; ADR index 227 ADRs current; config example 399 schema keys; configuration ok (5 roles, 7 models)."
     },
     {
-      "command": "python test/run_selftests.py test/selftest_*.py",
+      "command": "cd agent && go test ./...",
       "result": "passed",
-      "evidence": "SELFTESTS: 135 passed, 0 failed, 32 jobs, 42s (one unrelated timing flake in selftest_wakers.py on a first run; it passes alone and in the repeat)."
+      "evidence": "Run earlier on this branch for the ADR-0226 agent 0.46.2 code (ok github.com/psewar/skirnir/agent 27.2s); no agent file changed in the ADR-0227 increment."
     },
     {
-      "command": "ruff check . && python test/check_control_flow.py && python test/check_adr_index.py && python test/check_config_example.py && python test/check_pinned_references.py && python test/check_training_data.py",
+      "command": "python test/check_public_changes.py && python tools/check_neutral.py --by JZKK720",
       "result": "passed",
-      "evidence": "All checks passed; control flow 0 findings; ADR index 226 ADRs current; config example 399 schema keys; pinned references 0; training data 0."
-    },
-    {
-      "command": "python test/check_public_changes.py",
-      "result": "passed",
-      "evidence": "Public-change scan: 0 finding(s) over the staged diff; manual review of added lines also performed (synthetic host names and synthetic model names only)."
+      "evidence": "Public-change scan: 0 finding(s) over the staged diff; check_neutral: 839 files and 2 commits of this branch clean (synthetic names only, manual review of added lines performed)."
     }
   ],
   "limitations": [
     "The security review is change-bound and AI-executed in automation, not an independent auditor verdict.",
-    "Live deployment validation of the corrected agent binary (rebuild, restart, a forced hold/release on the node) was not executed in this review; the decision logic is pinned by the Go and Python tests listed above.",
-    "The Windows-only measurement path (Supervisor.childMemory via job-object process trees and K32GetProcessMemoryInfo, memoryFact via GlobalMemoryStatusEx) is exercised by tests with replaced providers; the real measurements were observed on the deployment host outside this review, not through an automated test.",
-    "The Linux build has no procMemory (procmem_other.go returns false), so on Linux the standby memory accounting is unchanged (the measured-stop decision itself is platform-independent)."
+    "A live deployment of router 0.80.5 was not part of this review; the behaviour change is pinned by the Python self-tests listed above.",
+    "The router no longer independently guards a standby switch or prewarm release on a node whose agent checks RAM itself; a node that reports upstream_ram_check could in principle be malicious, but it is an approved node that already controls its own child processes and could already withhold upstream_blocked. Recorded as residual risk of TM-07, not a new finding.",
+    "The ADR-0226 record's Windows-only measurement path limitations still hold for the agent half of the staged diff."
   ]
 }

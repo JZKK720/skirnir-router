@@ -1,5 +1,21 @@
 # Changelog
 
+## Router 0.80.5: memory pressure does not block an agent-checked standby switch or prewarm release (unreleased)
+
+- **A standby switch and a prewarm release are no longer refused by the router's own memory pressure on a node whose
+  agent checks the RAM itself** (ADR-0227, proposed; refines ADR-0226 and ADR-0108). On a 64 GiB node with a 30 GiB
+  model the free RAM figure moves between about 6 and 8 GiB and `modes.memory_pressure` sits at its 8 GiB limit on and
+  off all day; the journal shows prewarm skipped on `memory pressure` and requests that waited for a standby switch to
+  become possible again. Both actions stop the process that holds the memory before anything loads: the hold stops the
+  held server, the release stops the standby. With the fact `upstream_ram_check` (agent 0.46.2), `scheduler.assess` no
+  longer applies the router's memory pressure to a standby switch on a GPU node (the model still has to fit the empty
+  node, `standby_budget_gib`), and `poll.prewarm` no longer skips the release of a held server; the agent's measured
+  check decides and refuses with `upstream_blocked` if it does not fit. Cold loads, the Ollama prewarm plan, the
+  residency rule, nodes without a GPU and agents without the fact keep the gate. No breaking change, no new
+  configuration key or protocol field. Tests: new checks in `test/selftest_node_assessment.py`,
+  `test/selftest_standby_switch.py` and `test/selftest_openai_node_release.py`. Docs: reference and configuration
+  (EN/DE), `design/routing-algorithm.md`.
+
 ## Router 0.80.4 and agent 0.46.2: a standby release does not count the standby's own RAM (unreleased)
 
 - **The agent no longer counts the standby Ollama's memory as RAM in use before a release** (ADR-0226, proposed; refines
@@ -228,6 +244,7 @@ version numbers; this table maps them. Details and the German summary are in eac
 
 | Tag | Date | Router | Agent | What changed |
 |---|---|---|---|---|
+| v0.86.5 (unreleased) | 2026-12-28 | 0.80.5 | 0.46.2 | **Router 0.80.5: memory pressure does not block an agent-checked standby switch or prewarm release (ADR-0227, proposed; refines ADR-0226 and ADR-0108).** No breaking change, no new key.
 | v0.86.4 (unreleased) | 2026-12-27 | 0.80.4 | 0.46.2 | **Router 0.80.4 and agent 0.46.2: a standby release does not count the standby's own RAM (ADR-0226, proposed; refines ADR-0037 and ADR-0108).** No breaking change and no new configuration key. On a 64 GiB node the standby's runner held about 24 GiB of working set while it served, the held server needed 15.1 GiB and 13.2 GiB were available: the agent refused every release for over two hours. The standby stops before the server starts, so the release is decided on the RAM measured after the standby's stop (never on a prediction of what its stop frees, which a live process-tree reading made 0.1 GiB instead of 24 GiB); the new fact `upstream_ram_check` tells the router that the agent checks the RAM itself, and `scheduler.assess` then no longer applies the router's own `memory_pressure` (which counts the standby's pages too, 39 on/off changes in a day) to a release. The agent's `upstream_blocked` still refuses with its numbers; cold loads, prewarm, the standby switch and agents without the fact keep the router's gate. Protocol: `facts.upstream_ram_check`. Tests: `TestReleaseRAMCheckExcludesStandby`, `TestFactUpstreamRAMCheck`, new checks in `test/selftest_server_while_standby.py` and `test/selftest_openai_node_standby.py`. Build the agent with `agent/build.sh 0.46.2`. |
 | v0.86.3 (unreleased) | 2026-12-27 | 0.80.3 | 0.46.1 | **Router 0.80.3: the container publishes on host ports 21434/21435 and leaves Ollama's 11434/11435 free (ADR-0224, proposed).** No breaking change for host installs and no new configuration key. `router/compose.yaml` maps `21434:11434` and `21435:11435`; inside the container the listeners stay 11434/11435. Clients and agents using the container router reach the API on 21434 and the control port on 21435. New check in `test/selftest_container_image.py`; container docs (EN/DE) updated. Agent unchanged. |
 | v0.86.2 (unreleased) | 2026-12-26 | 0.80.2 | 0.46.1 | **Router 0.80.2: a release or standby wait follows the request's admission deadline instead of a fixed 180 s (ADR-0223, proposed; follows ADR-0221).** No breaking change and no new configuration key. After the agent's standby drain stopped having a deadline (ADR-0221), a request for the held server's model that arrived during a long standby answer still gave up after `START_WAIT_S` (180 s), although its own admission budget was open. `_route_inner` now passes `_Acquire.deadline_at` through `proxy.dispatch` and the relay into `openai_node.ensure_loaded` and `ensure_standby` as an optional `deadline`; both use it instead of `timeout_s` when given, and direct callers without one keep the old fixed wait. New checks in `test/selftest_openai_node_release.py` and `test/selftest_switch_waits_for_gap.py`. Agent unchanged. |

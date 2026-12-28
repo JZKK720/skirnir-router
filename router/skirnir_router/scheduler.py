@@ -424,7 +424,11 @@ def assess(n, t, ctx, now):
     if n.standby_switch(model):
         # 0.15.0: reachable only by holding the OpenAI-compatible server for the standby Ollama - a cold candidate
         # whose budget is the card once the server has stopped (score: modes.score.switch penalty)
-        if n.mem_pressure:
+        if n.mem_pressure and not n.upstream_ram_check:
+            # Router 0.80.5 (ADR-0227): the hold stops the server first and frees the pages the router's RAM figure counts.
+            # On a node whose agent checks the RAM itself (upstream_ram_check, ADR-0226) the router's memory pressure no
+            # longer blocks a switch, as on the release branch; the fit is still measured against the empty node
+            # (standby_budget_gib).
             return MEMORY_PRESSURE, _memory_facts(n)
         return _fit(n, model, ctx, n.standby_budget_gib())
     lc = n.loaded_context(model)

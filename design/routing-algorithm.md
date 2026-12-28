@@ -224,7 +224,7 @@ assess(node, tier, ctx, now):
         (an agent with the fact upstream_ram_check, ADR-0226, decides a release by RAM itself: the router's memory
         pressure counts the standby's pages, which stop before the server starts, and no longer blocks it)
     switch to the standby (server answers, the standby's store has the model):
-        memory pressure                       -> memory_pressure
+        memory pressure, not upstream_ram_check          -> memory_pressure (ADR-0227)
         else fit against standby_budget_gib(node.state) (card on a GPU node, main memory without one)
     loaded with enough context                -> ok, no budget
     memory pressure                           -> memory_pressure
@@ -587,7 +587,8 @@ unload_big_models(node):            loads_single_models ->
                                     else as before (hold for a releasable server, /api/generate keep_alive 0 for Ollama)
 busy_unload_check:                  unchanged: quiet (ADR-0061) unloads nothing, once per interval
 
-prewarm(node, reason):              loads_single_models and outside the upstream window -> nothing
+prewarm(node, reason):              memory pressure, except the release of a held server on a node with upstream_ram_check -> skipped (ADR-0227)
+                                    loads_single_models and outside the upstream window -> nothing
                                     loads_single_models -> the Ollama plan: rank-1 tiers within the budget; a loaded
                                         model counts with its catalog need (its size is 0), also a loaded model that is
                                         no rank-1 model (the server does not evict on load); for each cold one in turn:

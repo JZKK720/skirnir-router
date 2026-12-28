@@ -291,6 +291,12 @@ Agent meldet `upstream_ram_check`, sobald die Prüfung eingerichtet ist (`max_ra
 die Freigabe dann dem Urteil des Agenten, und sein eigener Speicherdruck blockiert keine Freigabe mehr (auch diese Zahl
 enthält die Seiten des Standbys).
 
+Dasselbe gilt für die beiden anderen Aktionen, die zuerst den Speicherhalter anhalten (Router 0.80.5, ADR-0227): Ein
+**Wechsel auf das Standby** auf einem Knoten, dessen Agent den RAM selbst prüft, wird vom Speicherdruck des Routers
+nicht verweigert; das Modell muss weiterhin auf den leeren Knoten passen (`standby_budget_gib`). Ein **Vorladen
+(Freigabe)** des angehaltenen Servers wird bei Speicherdruck ebenfalls nicht übersprungen. Ein Kaltladen, der
+Ollama-Prewarm-Plan und Agenten ohne den Fakt behalten die Sperre.
+
 **Was der RAM-Bedarf ist** (Agent 0.35.1, ADR-0092): der größere von zwei Messwerten, plus 10 %. Der eine ist das
 höchste private Working Set des Prozessbaums des Servers (seine privaten Seiten im RAM, einschließlich des für die GPU
 festgehaltenen Speichers), alle 30 s während er läuft und noch einmal vor dem Anhalten gemessen (nur unter Windows, wo
